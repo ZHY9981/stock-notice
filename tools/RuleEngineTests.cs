@@ -130,8 +130,8 @@ namespace StockNotice.Tests
             // 10. The embedded A-share calendar excludes exchange holidays.
             Check("trading calendar loaded", TradingCalendar.IsAvailable, true);
             Check(
-                "trading calendar covers 2026",
-                TradingCalendar.LatestDate >= new DateTime(2026, 12, 31),
+                "trading calendar covers 2027",
+                TradingCalendar.LatestDate >= new DateTime(2027, 12, 31),
                 true);
             Check(
                 "national day is closed",
@@ -145,9 +145,37 @@ namespace StockNotice.Tests
                 "weekend is closed",
                 TradingCalendar.IsTradingDay(new DateTime(2026, 10, 18)),
                 false);
+
+            Check(
+                "2027 spring festival is closed",
+                TradingCalendar.IsTradingDay(new DateTime(2027, 2, 5)),
+                false);
+            Check(
+                "2027 makeup Saturday stays closed",
+                TradingCalendar.IsTradingDay(new DateTime(2027, 2, 14)),
+                false);
+            Check(
+                "2027 trading resumes after spring festival",
+                TradingCalendar.IsTradingDay(new DateTime(2027, 2, 15)),
+                true);
+            Check(
+                "2027 national day is closed",
+                TradingCalendar.IsTradingDay(new DateTime(2027, 10, 1)),
+                false);
+            Check(
+                "2027 trading resumes after national day",
+                TradingCalendar.IsTradingDay(new DateTime(2027, 10, 8)),
+                true);
+
+            DateTime firstWeekdayAfterCalendar = TradingCalendar.LatestDate.AddDays(1);
+            while (firstWeekdayAfterCalendar.DayOfWeek == DayOfWeek.Saturday
+                || firstWeekdayAfterCalendar.DayOfWeek == DayOfWeek.Sunday)
+            {
+                firstWeekdayAfterCalendar = firstWeekdayAfterCalendar.AddDays(1);
+            }
             Check(
                 "expired calendar falls back to weekdays",
-                TradingCalendar.IsTradingDay(TradingCalendar.LatestDate.AddDays(1)),
+                TradingCalendar.IsTradingDay(firstWeekdayAfterCalendar),
                 true);
             Check(
                 "next trading day skips holiday",
@@ -293,11 +321,17 @@ namespace StockNotice.Tests
             legacySettings.StaleQuoteSeconds = 1;
             legacySettings.QuietHoursStart = "bad";
             legacySettings.QuietHoursEnd = "25:00";
+            legacySettings.TradeDefaultTargetPercent = 0m;
+            legacySettings.TradeDefaultBuyTargetPercent = 0m;
+            legacySettings.TradeReminderIntervalMinutes = 0;
             legacySettings.Normalize();
             Check("cooldown normalizes", legacySettings.AlertCooldownSeconds, 0);
             Check("stale threshold normalizes", legacySettings.StaleQuoteSeconds, 5);
             Check("quiet start falls back", legacySettings.QuietHoursStart, "22:00");
             Check("quiet end falls back", legacySettings.QuietHoursEnd, "08:00");
+            Check("trade default target normalizes", legacySettings.TradeDefaultTargetPercent, 2.0m);
+            Check("trade buy target normalizes", legacySettings.TradeDefaultBuyTargetPercent, 3.0m);
+            Check("trade reminder interval normalizes", legacySettings.TradeReminderIntervalMinutes, 5);
 
             AppState legacyState = new AppState();
             TriggerRecord legacyRecord = new TriggerRecord();
@@ -310,6 +344,9 @@ namespace StockNotice.Tests
             RunDailySummaryChecks();
             RunQuoteHistoryChecks();
             RunIndexChecks();
+            RunTradeLedgerChecks();
+            RunTradeReminderChecks();
+            RunIndustryMetricChecks();
 
             Console.WriteLine();
             if (_failures == 0)
@@ -321,6 +358,36 @@ namespace StockNotice.Tests
                 Console.WriteLine(_failures + " check(s) failed.");
                 Environment.ExitCode = 1;
             }
+        }
+
+        private static void RunIndustryMetricChecks()
+        {
+            Check(
+                "industry breadth calculates",
+                IndustryMetricCalculator.CalculateBreadth(60, 30, 10),
+                0.6m);
+            Check(
+                "industry breadth empty is zero",
+                IndustryMetricCalculator.CalculateBreadth(0, 0, 0),
+                0m);
+            Check(
+                "industry true rise signal",
+                IndustryMetricCalculator.BuildSignals(2.5m, 0.7m, null),
+                "真涨");
+            Check(
+                "industry fake rise signal",
+                IndustryMetricCalculator.BuildSignals(2.5m, 0.2m, null),
+                "假涨");
+            Check(
+                "industry divergence signal",
+                IndustryMetricCalculator.BuildSignals(1.5m, 0.5m, -100m),
+                "分歧");
+            Check(
+                "industry missing inflow is quiet",
+                IndustryMetricCalculator.BuildSignals(1.5m, 0.5m, null),
+                "—");
+            decimal? inflowRatio = IndustryMetricCalculator.CalculateInflowRatio(100m, 1000m);
+            Check("industry inflow ratio", inflowRatio.HasValue ? inflowRatio.Value : -1m, 0.1m);
         }
 
         private static RuleEvaluation Evaluate(
@@ -444,9 +511,20 @@ namespace StockNotice.Tests
         private static void RunQuoteHistoryChecks()
         {
             string directory = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(),
+                AppDomain.CurrentDomain.BaseDirectory,
                 "stocknotice-history-" + Guid.NewGuid().ToString("N"));
-            System.IO.Directory.CreateDirectory(directory);
+            try
+            {
+                System.IO.Directory.CreateDirectory(directory);
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                Console.WriteLine(
+                    "FAIL  history test directory ("
+                    + ex.GetType().FullName + ": " + ex.Message + ")");
+                return;
+            }
             try
             {
                 QuoteHistoryStore store = new QuoteHistoryStore(directory);
@@ -517,6 +595,506 @@ namespace StockNotice.Tests
             Check("index fetch does not publish provider", indexService.LastProviderName, string.Empty);
         }
 
+        private static void RunTradeLedgerChecks()
+        {
+            TradeLedger ledger = new TradeLedger(new TradeBook());
+            TradeExecution buy = TradeExecution.Buy(
+                "stock-600150",
+                "600150",
+                MarketNames.Shanghai,
+                "中国船舶",
+                35.250m,
+                200,
+                5.00m,
+                new DateTime(2026, 10, 15, 10, 0, 0));
+            TradeOperationResult result = ledger.AddBuy(buy, 2.0m);
+
+            Check("trade buy succeeds", result.Success, true);
+            Check("trade buy creates one batch", ledger.Book.Batches.Count, 1);
+            Check("trade buy keeps remaining quantity", ledger.Book.Batches[0].RemainingQuantity, 200);
+            Check("trade buy calculates amount", ledger.Book.Transactions[0].Amount, 7050.00m);
+            Check("trade buy keeps fee", ledger.Book.Transactions[0].Fee, 5.00m);
+
+            TradeExecution sell = TradeExecution.Buy(
+                "stock-600150",
+                "600150",
+                MarketNames.Shanghai,
+                "中国船舶",
+                35.900m,
+                100,
+                6.92m,
+                new DateTime(2026, 10, 16, 10, 0, 0));
+            TradeOperationResult sold = ledger.AddSell(
+                ledger.Book.Batches[0].Id,
+                sell);
+
+            Check("trade sell succeeds", sold.Success, true);
+            Check("trade sell reduces remaining quantity", ledger.Book.Batches[0].RemainingQuantity, 100);
+            Check("trade sell records transaction", ledger.Book.Transactions.Count, 2);
+            Check(
+                "trade sell profit ignores fees",
+                ledger.GetRealizedProfit(ledger.Book.Batches[0].Id),
+                65.00m);
+
+            TradeExecution opening = TradeExecution.Buy(
+                "stock-600150",
+                "600150",
+                MarketNames.Shanghai,
+                "中国船舶",
+                31.200m,
+                150,
+                0m,
+                new DateTime(2026, 1, 5, 9, 30, 0));
+            TradeOperationResult opened = ledger.AddOpeningPosition(opening, 2.5m);
+
+            Check("trade opening succeeds", opened.Success, true);
+            Check("trade opening keeps quantity", opened.Batch.RemainingQuantity, 150);
+            Check("trade opening source", opened.Batch.Source, TradeKinds.Opening);
+            Check("trade opening target", opened.Batch.TargetPercent, 2.5m);
+
+            TradeLedger sameDayLedger = new TradeLedger(new TradeBook());
+            TradeOperationResult sameDayBuy = sameDayLedger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    100,
+                    5.00m,
+                    new DateTime(2026, 10, 15, 10, 0, 0)),
+                2.0m);
+            TradeOperationResult sameDaySell = sameDayLedger.AddSell(
+                sameDayBuy.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    39.000m,
+                    100,
+                    7.00m,
+                    new DateTime(2026, 10, 15, 14, 0, 0)));
+            Check("trade blocks same-day sell", sameDaySell.Success, false);
+            Check("trade keeps quantity after blocked sell", sameDayBuy.Batch.RemainingQuantity, 100);
+
+            TradeOperationResult badLotBuy = ledger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    150,
+                    5.00m,
+                    new DateTime(2026, 1, 5, 10, 0, 0)),
+                2.0m);
+            Check("trade buy requires hundred-share lots", badLotBuy.Success, false);
+
+            TradeOperationResult partialOddSell = ledger.AddSell(
+                opened.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    32.000m,
+                    50,
+                    5.00m,
+                    new DateTime(2026, 1, 6, 10, 0, 0)));
+            Check("trade partial sell requires hundred-share lots", partialOddSell.Success, false);
+            Check("trade keeps opening quantity after odd sell", opened.Batch.RemainingQuantity, 150);
+
+            TradeOperationResult clearOddSell = ledger.AddSell(
+                opened.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    32.000m,
+                    150,
+                    5.00m,
+                    new DateTime(2026, 1, 6, 10, 5, 0)));
+            Check("trade clearing odd lot is allowed", clearOddSell.Success, true);
+            Check("trade clearing odd lot reaches zero", opened.Batch.RemainingQuantity, 0);
+
+            TradeLedger editLedger = new TradeLedger(new TradeBook());
+            TradeOperationResult editBuy = editLedger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    300,
+                    5.00m,
+                    new DateTime(2026, 10, 15, 10, 0, 0)),
+                2.0m);
+            TradeOperationResult editSell = editLedger.AddSell(
+                editBuy.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    39.000m,
+                    100,
+                    7.00m,
+                    new DateTime(2026, 10, 16, 10, 0, 0)));
+            TradeOperationResult blockedBuyDelete = editLedger.DeleteTransaction(
+                editBuy.Transaction.Id);
+            Check("trade blocks deleting sold buy batch", blockedBuyDelete.Success, false);
+            Check("trade keeps sold batch after blocked delete", editBuy.Batch.RemainingQuantity, 200);
+
+            TradeOperationResult deleteSell = editLedger.DeleteTransaction(
+                editSell.Transaction.Id);
+            Check("trade deletes sell record", deleteSell.Success, true);
+            Check("trade restores batch after sell delete", editBuy.Batch.RemainingQuantity, 300);
+            Check("trade removes deleted sell transaction", editLedger.Book.Transactions.Count, 1);
+
+            TradeExecution largerBuy = TradeExecution.Buy(
+                "stock-600150",
+                "600150",
+                MarketNames.Shanghai,
+                "中国船舶",
+                38.000m,
+                400,
+                5.00m,
+                new DateTime(2026, 10, 15, 10, 0, 0));
+            TradeOperationResult updateBuy = editLedger.UpdateBuy(
+                editBuy.Transaction.Id,
+                largerBuy,
+                3.0m);
+            Check("trade updates buy quantity", updateBuy.Success, true);
+            Check("trade updated buy remaining", editBuy.Batch.RemainingQuantity, 400);
+            Check("trade updated buy target", editBuy.Batch.TargetPercent, 3.0m);
+
+            TradeOperationResult secondSell = editLedger.AddSell(
+                editBuy.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    39.000m,
+                    100,
+                    7.00m,
+                    new DateTime(2026, 10, 16, 10, 0, 0)));
+            TradeOperationResult updateSell = editLedger.UpdateSell(
+                secondSell.Transaction.Id,
+                editBuy.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    40.000m,
+                    200,
+                    8.00m,
+                    new DateTime(2026, 10, 16, 10, 5, 0)));
+            Check("trade updates sell quantity", updateSell.Success, true);
+            Check("trade updated sell remaining", editBuy.Batch.RemainingQuantity, 200);
+            Check(
+                "trade updated sell profit",
+                editLedger.GetRealizedProfit(editBuy.Batch.Id),
+                400.00m);
+
+            TradeOperationResult invalidBuyShrink = editLedger.UpdateBuy(
+                editBuy.Transaction.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    100,
+                    5.00m,
+                    new DateTime(2026, 10, 15, 10, 0, 0)),
+                3.0m);
+            Check("trade blocks buy shrink below sold quantity", invalidBuyShrink.Success, false);
+            Check("trade keeps buy quantity after invalid shrink", editBuy.Batch.BuyQuantity, 400);
+
+            TradeLedger rebuyLedger = new TradeLedger(new TradeBook());
+            TradeOperationResult rebuyBuy = rebuyLedger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    1000,
+                    5.00m,
+                    new DateTime(2026, 12, 1, 10, 0, 0)),
+                2.0m);
+            TradeOperationResult rebuySell = rebuyLedger.AddSell(
+                rebuyBuy.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    200,
+                    7.05m,
+                    new DateTime(2026, 12, 2, 10, 0, 0)),
+                true,
+                3.0m);
+            Check("rebuy target created", rebuyLedger.Book.RebuyTargets.Count, 1);
+            Check("rebuy target price", rebuyLedger.Book.RebuyTargets[0].TargetPrice, 36.86m);
+            Check("rebuy target quantity", rebuyLedger.Book.RebuyTargets[0].RemainingQuantity, 200);
+
+            TradeOperationResult partialRebuy = rebuyLedger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    36.80m,
+                    100,
+                    5.00m,
+                    new DateTime(2026, 12, 3, 10, 0, 0)),
+                2.0m,
+                rebuyLedger.Book.RebuyTargets[0].Id);
+            Check("linked rebuy buy succeeds", partialRebuy.Success, true);
+            Check(
+                "linked rebuy reduces target",
+                rebuyLedger.Book.RebuyTargets[0].RemainingQuantity,
+                100);
+            TradeOperationResult updatedRebuySell = rebuyLedger.UpdateSell(
+                rebuySell.Transaction.Id,
+                rebuyBuy.Batch.Id,
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    300,
+                    8.00m,
+                    new DateTime(2026, 12, 2, 10, 0, 0)),
+                true,
+                2.5m);
+            Check("rebuy sell update succeeds", updatedRebuySell.Success, true);
+            Check(
+                "rebuy sell update keeps bought quantity",
+                rebuyLedger.Book.RebuyTargets[0].RemainingQuantity,
+                200);
+            Check(
+                "rebuy sell update recalculates target",
+                rebuyLedger.Book.RebuyTargets[0].TargetPrice,
+                37.05m);
+            TradeOperationResult blockedRebuySellDelete = rebuyLedger.DeleteTransaction(
+                rebuySell.Transaction.Id);
+            Check("rebuy sell with buyback cannot be deleted", blockedRebuySellDelete.Success, false);
+
+            string tradeDirectory = System.IO.Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "stocknotice-trades-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                System.IO.Directory.CreateDirectory(tradeDirectory);
+                TradeStore tradeStore = new TradeStore(
+                    System.IO.Path.Combine(tradeDirectory, "state.json"));
+                tradeStore.Save(editLedger.Book);
+                DateTime reminderAt = new DateTime(2026, 12, 9, 10, 0, 0);
+                TradeReminderPolicy.MarkReminded(editLedger.Book.Batches[0], reminderAt);
+                tradeStore.Save(editLedger.Book);
+                TradeBook loadedBook = tradeStore.Load();
+                Check("trade store reloads batches", loadedBook.Batches.Count, editLedger.Book.Batches.Count);
+                Check(
+                    "trade store keeps local date",
+                    loadedBook.Batches[0].BoughtAt,
+                    editLedger.Book.Batches[0].BoughtAt);
+                Check(
+                    "trade store keeps transaction time",
+                    loadedBook.Transactions[0].TradedAt,
+                    editLedger.Book.Transactions[0].TradedAt);
+                Check(
+                    "trade store keeps updated reminder time",
+                    loadedBook.Batches[0].LastReminderAt,
+                    reminderAt);
+
+                NotificationBook notificationBook = new NotificationBook();
+                NotificationRecord notification = new NotificationRecord();
+                notification.Type = NotificationTypes.BuyTarget;
+                notification.Code = "600150";
+                notification.Name = "中国船舶";
+                notification.Quantity = 200;
+                notification.TriggeredAt = new DateTime(2026, 12, 9, 10, 5, 0);
+                notificationBook.Records.Add(notification);
+                NotificationStore notificationStore = new NotificationStore(
+                    System.IO.Path.Combine(tradeDirectory, "state.json"));
+                notificationStore.Save(notificationBook);
+                NotificationBook loadedNotifications = notificationStore.Load();
+                Check("notification store reloads record", loadedNotifications.Records.Count, 1);
+                Check(
+                    "notification store keeps type",
+                    loadedNotifications.Records[0].Type,
+                    NotificationTypes.BuyTarget);
+                Check(
+                    "notification store keeps time",
+                    loadedNotifications.Records[0].TriggeredAt,
+                    new DateTime(2026, 12, 9, 10, 5, 0));
+
+                TradeStore rebuyStore = new TradeStore(
+                    System.IO.Path.Combine(tradeDirectory, "state-rebuy.json"));
+                rebuyStore.Save(rebuyLedger.Book);
+                TradeBook loadedRebuyBook = rebuyStore.Load();
+                Check("rebuy store reloads target", loadedRebuyBook.RebuyTargets.Count, 1);
+                Check(
+                    "rebuy store keeps remaining",
+                    loadedRebuyBook.RebuyTargets[0].RemainingQuantity,
+                    200);
+                Check(
+                    "rebuy store keeps linked buy",
+                    loadedRebuyBook.Transactions[2].RebuyTargetId,
+                    rebuyLedger.Book.RebuyTargets[0].Id);
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(tradeDirectory, true); } catch { }
+            }
+        }
+
+        private static void RunTradeReminderChecks()
+        {
+            TradeLedger ledger = new TradeLedger(new TradeBook());
+            TradeOperationResult bought = ledger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    1000,
+                    5.00m,
+                    new DateTime(2026, 10, 15, 10, 0, 0)),
+                2.0m);
+            Quote quote = TradeQuote("600150", 38.77m, new DateTime(2026, 10, 16, 10, 0, 0));
+            TradeReminderDecision decision = TradeReminderPolicy.Evaluate(
+                bought.Batch,
+                quote,
+                new DateTime(2026, 10, 16, 10, 0, 0),
+                true,
+                5);
+
+            Check("trade reminder reaches target", decision.ShouldNotify, true);
+            Check("trade reminder first of day", decision.IsFirstOfDay, true);
+            Check("trade reminder target price", bought.Batch.TargetPrice, 38.760m);
+            Check("trade reminder suggests remaining quantity", bought.Batch.RemainingQuantity, 1000);
+
+            TradeReminderPolicy.MarkReminded(bought.Batch, new DateTime(2026, 10, 16, 10, 0, 0));
+            TradeReminderDecision tooSoon = TradeReminderPolicy.Evaluate(
+                bought.Batch,
+                TradeQuote("600150", 38.80m, new DateTime(2026, 10, 16, 10, 4, 0)),
+                new DateTime(2026, 10, 16, 10, 4, 0),
+                true,
+                5);
+            Check("trade reminder waits five minutes", tooSoon.ShouldNotify, false);
+
+            TradeReminderDecision interval = TradeReminderPolicy.Evaluate(
+                bought.Batch,
+                TradeQuote("600150", 38.80m, new DateTime(2026, 10, 16, 10, 5, 0)),
+                new DateTime(2026, 10, 16, 10, 5, 0),
+                true,
+                5);
+            Check("trade reminder repeats after five minutes", interval.ShouldNotify, true);
+            Check("trade reminder repeat reason", interval.Reason, "interval");
+            Check("trade reminder repeat is not first", interval.IsFirstOfDay, false);
+
+            TradeReminderDecision sameDay = TradeReminderPolicy.Evaluate(
+                bought.Batch,
+                TradeQuote("600150", 40.00m, new DateTime(2026, 10, 15, 14, 0, 0)),
+                new DateTime(2026, 10, 15, 14, 0, 0),
+                true,
+                5);
+            Check("trade reminder respects T+1", sameDay.ShouldNotify, false);
+
+            TradeReminderDecision stale = TradeReminderPolicy.Evaluate(
+                bought.Batch,
+                TradeQuote("600150", 40.00m, new DateTime(2026, 10, 19, 10, 0, 0)),
+                new DateTime(2026, 10, 19, 10, 0, 0),
+                false,
+                5);
+            Check("trade reminder ignores stale quote", stale.ShouldNotify, false);
+
+            TradeLedger groupedLedger = new TradeLedger(new TradeBook());
+            groupedLedger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    38.000m,
+                    1000,
+                    5.00m,
+                    new DateTime(2026, 10, 15, 10, 0, 0)),
+                2.0m);
+            groupedLedger.AddBuy(
+                TradeExecution.Buy(
+                    "stock-600150",
+                    "600150",
+                    MarketNames.Shanghai,
+                    "中国船舶",
+                    39.000m,
+                    500,
+                    5.00m,
+                    new DateTime(2026, 10, 15, 10, 5, 0)),
+                2.0m);
+            Dictionary<string, Quote> groupedQuotes = new Dictionary<string, Quote>();
+            groupedQuotes["stock-600150"] = TradeQuote(
+                "600150",
+                40.00m,
+                new DateTime(2026, 10, 16, 10, 0, 0));
+            List<TradeReminderGroup> groups = TradeReminderPolicy.EvaluateAll(
+                groupedLedger.Book.Batches,
+                groupedQuotes,
+                new DateTime(2026, 10, 16, 10, 0, 0),
+                30,
+                5);
+            Check("trade reminders merge one stock", groups.Count, 1);
+            Check("trade reminders keep both batches", groups[0].Decisions.Count, 2);
+            Check("trade reminders sum suggested quantity", groups[0].TotalQuantity, 1500);
+
+            RebuyTarget rebuyTarget = new RebuyTarget();
+            rebuyTarget.StockId = "stock-600150";
+            rebuyTarget.Code = "600150";
+            rebuyTarget.Market = MarketNames.Shanghai;
+            rebuyTarget.Name = "中国船舶";
+            rebuyTarget.SellPrice = 38.000m;
+            rebuyTarget.SoldQuantity = 200;
+            rebuyTarget.RemainingQuantity = 200;
+            rebuyTarget.TargetPercent = 3.0m;
+            rebuyTarget.TargetPrice = 36.860m;
+            rebuyTarget.SoldAt = new DateTime(2026, 12, 2, 10, 0, 0);
+            BuyTargetReminderDecision buyDecision = BuyTargetReminderPolicy.Evaluate(
+                rebuyTarget,
+                TradeQuote("600150", 36.80m, new DateTime(2026, 12, 3, 10, 0, 0)),
+                new DateTime(2026, 12, 3, 10, 0, 0),
+                true,
+                5);
+            Check("buy target reaches price", buyDecision.ShouldNotify, true);
+            Check("buy target first of day", buyDecision.IsFirstOfDay, true);
+            BuyTargetReminderPolicy.MarkReminded(
+                rebuyTarget,
+                new DateTime(2026, 12, 3, 10, 0, 0));
+            BuyTargetReminderDecision buyTooSoon = BuyTargetReminderPolicy.Evaluate(
+                rebuyTarget,
+                TradeQuote("600150", 36.80m, new DateTime(2026, 12, 3, 10, 4, 0)),
+                new DateTime(2026, 12, 3, 10, 4, 0),
+                true,
+                5);
+            Check("buy target waits interval", buyTooSoon.ShouldNotify, false);
+            BuyTargetReminderDecision buyInterval = BuyTargetReminderPolicy.Evaluate(
+                rebuyTarget,
+                TradeQuote("600150", 36.80m, new DateTime(2026, 12, 3, 10, 5, 0)),
+                new DateTime(2026, 12, 3, 10, 5, 0),
+                true,
+                5);
+            Check("buy target repeats after interval", buyInterval.ShouldNotify, true);
+        }
+
         private static Quote IndexQuote(string code, string market, decimal price, decimal previousClose)
         {
             Quote quote = new Quote();
@@ -526,6 +1104,19 @@ namespace StockNotice.Tests
             quote.PreviousClose = previousClose;
             quote.ChangePercent = (price / previousClose - 1m) * 100m;
             quote.Timestamp = new DateTime(2026, 11, 4, 10, 0, 0);
+            quote.IsValid = true;
+            return quote;
+        }
+
+        private static Quote TradeQuote(string code, decimal price, DateTime timestamp)
+        {
+            Quote quote = new Quote();
+            quote.Code = code;
+            quote.Market = MarketNames.Shanghai;
+            quote.Name = "中国船舶";
+            quote.Price = price;
+            quote.PreviousClose = price;
+            quote.Timestamp = timestamp;
             quote.IsValid = true;
             return quote;
         }

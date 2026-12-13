@@ -10,9 +10,23 @@ $target = Join-Path $root 'src\app.ico'
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('sn-icon-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
 
-$circle = [System.Drawing.Color]::FromArgb(24, 32, 46)
+$top = [System.Drawing.Color]::FromArgb(48, 96, 255)
+$bottom = [System.Drawing.Color]::FromArgb(11, 21, 44)
 $glyph = [System.Drawing.Color]::White
-$accent = [System.Drawing.Color]::FromArgb(214, 62, 53)
+$accent = [System.Drawing.Color]::FromArgb(255, 99, 92)
+
+function New-RoundedRectanglePath {
+    param([float]$X, [float]$Y, [float]$Width, [float]$Height, [float]$Radius)
+
+    $diameter = $Radius * 2.0
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddArc($X, $Y, $diameter, $diameter, 180, 90)
+    $path.AddArc($X + $Width - $diameter, $Y, $diameter, $diameter, 270, 90)
+    $path.AddArc($X + $Width - $diameter, $Y + $Height - $diameter, $diameter, $diameter, 0, 90)
+    $path.AddArc($X, $Y + $Height - $diameter, $diameter, $diameter, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
 
 function New-IconPng {
     param([int]$Size, [string]$Path)
@@ -23,26 +37,38 @@ function New-IconPng {
         $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $graphics.Clear([System.Drawing.Color]::Transparent)
 
-        $bg = New-Object System.Drawing.SolidBrush $circle
-        $graphics.FillEllipse($bg, 0, 0, $Size - 1, $Size - 1)
+        $bounds = New-Object System.Drawing.RectangleF 0.5, 0.5, ($Size - 1), ($Size - 1)
+        $shape = New-RoundedRectanglePath 0.5 0.5 ($Size - 1) ($Size - 1) ($Size * 0.22)
+        $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush $bounds, $top, $bottom, 45
+        $graphics.FillPath($bg, $shape)
         $bg.Dispose()
 
-        $pen = New-Object System.Drawing.Pen $glyph, ([Math]::Max(2.0, $Size / 12.0))
+        $outline = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(72, 255, 255, 255)), ([Math]::Max(1.0, $Size * 0.01))
+        $graphics.DrawPath($outline, $shape)
+        $outline.Dispose()
+        $shape.Dispose()
+
+        $pen = New-Object System.Drawing.Pen $glyph, ([Math]::Max(2.0, $Size * 0.085))
         $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
         $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
         $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
         $points = New-Object 'System.Drawing.PointF[]' 4
-        $points[0] = New-Object System.Drawing.PointF ([float]($Size * 0.20)), ([float]($Size * 0.62))
-        $points[1] = New-Object System.Drawing.PointF ([float]($Size * 0.38)), ([float]($Size * 0.46))
-        $points[2] = New-Object System.Drawing.PointF ([float]($Size * 0.55)), ([float]($Size * 0.56))
-        $points[3] = New-Object System.Drawing.PointF ([float]($Size * 0.78)), ([float]($Size * 0.28))
+        $points[0] = New-Object System.Drawing.PointF ([float]($Size * 0.20)), ([float]($Size * 0.69))
+        $points[1] = New-Object System.Drawing.PointF ([float]($Size * 0.38)), ([float]($Size * 0.53))
+        $points[2] = New-Object System.Drawing.PointF ([float]($Size * 0.53)), ([float]($Size * 0.58))
+        $points[3] = New-Object System.Drawing.PointF ([float]($Size * 0.78)), ([float]($Size * 0.31))
         $graphics.DrawLines($pen, $points)
         $pen.Dispose()
 
         $dotBrush = New-Object System.Drawing.SolidBrush $accent
-        $dot = [Math]::Max(4.0, $Size * 0.16)
-        $graphics.FillEllipse($dotBrush, ([float]($Size * 0.70)), ([float]($Size * 0.20)), ([float]$dot), ([float]$dot))
+        $dot = [Math]::Max(4.0, $Size * 0.22)
+        $dotX = [float]($Size * 0.67)
+        $dotY = [float]($Size * 0.13)
+        $graphics.FillEllipse($dotBrush, $dotX, $dotY, $dot, $dot)
         $dotBrush.Dispose()
+        $ring = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), ([Math]::Max(1.0, $Size * 0.025))
+        $graphics.DrawEllipse($ring, $dotX, $dotY, $dot, $dot)
+        $ring.Dispose()
     }
     finally {
         $graphics.Dispose()

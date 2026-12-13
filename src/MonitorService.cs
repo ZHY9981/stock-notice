@@ -45,12 +45,40 @@ namespace StockNotice
         }
     }
 
+    public class TradeReminderEventArgs : EventArgs
+    {
+        public TradeReminderGroup Group { get; private set; }
+        public TradeAlertRecord Record { get; private set; }
+
+        public TradeReminderEventArgs(TradeReminderGroup group, TradeAlertRecord record)
+        {
+            Group = group;
+            Record = record;
+        }
+    }
+
+    public class BuyTargetReminderEventArgs : EventArgs
+    {
+        public BuyTargetReminderGroup Group { get; private set; }
+        public TradeAlertRecord Record { get; private set; }
+
+        public BuyTargetReminderEventArgs(
+            BuyTargetReminderGroup group,
+            TradeAlertRecord record)
+        {
+            Group = group;
+            Record = record;
+        }
+    }
+
     public class MonitorService
     {
         private readonly AppState _state;
         private readonly JsonStateStore _store;
         private readonly MarketDataService _marketData;
         private readonly RuleEngine _ruleEngine;
+        private readonly TradeLedger _tradeLedger;
+        private readonly TradeStore _tradeStore;
         private readonly object _sync = new object();
         private readonly Dictionary<string, Quote> _quotes;
         private readonly Dictionary<string, Quote> _indexQuotes;
@@ -79,13 +107,23 @@ namespace StockNotice
         public event EventHandler<MonitorSnapshotEventArgs> SnapshotUpdated;
         public event EventHandler<DailySummaryEventArgs> DailySummaryRaised;
         public event EventHandler IndexQuotesUpdated;
+        public event EventHandler<TradeReminderEventArgs> TradeReminderRaised;
+        public event EventHandler<BuyTargetReminderEventArgs> BuyTargetReminderRaised;
 
-        public MonitorService(AppState state, JsonStateStore store, MarketDataService marketData, RuleEngine ruleEngine)
+        public MonitorService(
+            AppState state,
+            JsonStateStore store,
+            MarketDataService marketData,
+            RuleEngine ruleEngine,
+            TradeLedger tradeLedger,
+            TradeStore tradeStore)
         {
             _state = state;
             _store = store;
             _marketData = marketData;
             _ruleEngine = ruleEngine;
+            _tradeLedger = tradeLedger;
+            _tradeStore = tradeStore;
             _quotes = new Dictionary<string, Quote>();
             _indexQuotes = new Dictionary<string, Quote>();
             _quoteHistory = new Dictionary<string, List<Quote>>();
@@ -279,7 +317,11 @@ namespace StockNotice
         private void QueueIndexRefresh()
         {
             if (Interlocked.CompareExchange(ref _indexBusy, 1, 0) != 0) return;
+            // Fire-and-forget by design: RefreshIndexQuotesAsync catches its own
+            // exceptions and resets _indexBusy in a finally block.
+#pragma warning disable 4014
             RefreshIndexQuotesAsync();
+#pragma warning restore 4014
         }
 
         private async Task RefreshIndexQuotesAsync()
@@ -606,6 +648,9 @@ namespace StockNotice
                 }
 
                 _firstEvaluationForSession = false;
+
+                EvaluateTradeReminders(chinaNow);
+                EvaluateBuyTargetReminders(chinaNow);
             }
 
             if (staleQuotes > 0)
@@ -698,6 +743,170 @@ namespace StockNotice
             }
 
             allTriggers.Add(record);
+        }
+
+        private void EvaluateTradeReminders(DateTime chinaNow)
+        {
+            if (_tradeLedger == null || _tradeStore == null) return;
+
+            Dictionary<string, Quote> quotes = new Dictionary<string, Quote>();
+            lock (_sync)
+            {
+                foreach (KeyValuePair<string, Quote> pair in _quotes)
+                {
+                    quotes[pair.Key] = pair.Value;
+                }
+            }
+
+            List<TradeReminderEventArgs> delivered = new List<TradeReminderEventArgs>();
+            lock (_tradeLedger.SyncRoot)
+            {
+                List<TradeBatch> batches = _tradeLedger.GetOpenBatches();
+                if (batches.Count == 0) return;
+
+                int interval = _state.Settings.TradeReminderIntervalMinutes;
+                List<TradeReminderGroup> groups = TradeReminderPolicy.EvaluateAll(
+                    batches,
+                    quotes,
+                    chinaNow,
+                    _state.Settings.StaleQuoteSeconds,
+                    interval);
+                if (groups.Count == 0) return;
+
+                bool quiet = AlertPolicy.IsQuietTime(_state.Settings, chinaNow);
+                for (int i = 0; i < groups.Count; i++)
+                {
+                    TradeReminderGroup group = groups[i];
+                    TradeAlertRecord record = new TradeAlertRecord();
+                    record.Type = NotificationTypes.SellTarget;
+                    record.StockId = group.StockId;
+                    record.Code = group.Code;
+                    record.Name = group.Name;
+                    record.Price = group.Price;
+                    record.SuggestedQuantity = group.TotalQuantity;
+                    record.TriggeredAt = chinaNow;
+                    record.Reason = "interval";
+                    for (int j = 0; j < group.Decisions.Count; j++)
+                    {
+                        TradeReminderDecision decision = group.Decisions[j];
+                        if (decision.IsFirstOfDay) record.Reason = "first";
+                        TradeReminderPolicy.MarkReminded(decision.Batch, chinaNow);
+                    }
+                    if (quiet)
+                    {
+                        record.SuppressedReason = AlertPolicy.QuietHoursReason;
+                        AppLogger.Info(
+                            "Trade target reminder suppressed for "
+                            + record.Code
+                            + ": "
+                            + AlertPolicy.QuietHoursReason);
+                    }
+                    else
+                    {
+                        delivered.Add(new TradeReminderEventArgs(group, record));
+                    }
+
+                    _tradeLedger.Book.Alerts.Insert(0, record);
+                    while (_tradeLedger.Book.Alerts.Count > 1000)
+                    {
+                        _tradeLedger.Book.Alerts.RemoveAt(_tradeLedger.Book.Alerts.Count - 1);
+                    }
+                }
+
+                try
+                {
+                    _tradeStore.Save(_tradeLedger.Book);
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("Trade reminder state save failed: " + ex.Message);
+                }
+            }
+
+            for (int i = 0; i < delivered.Count; i++)
+            {
+                EventHandler<TradeReminderEventArgs> handler = TradeReminderRaised;
+                if (handler != null) handler(this, delivered[i]);
+            }
+        }
+
+        private void EvaluateBuyTargetReminders(DateTime chinaNow)
+        {
+            if (_tradeLedger == null || _tradeStore == null) return;
+
+            Dictionary<string, Quote> quotes = new Dictionary<string, Quote>();
+            lock (_sync)
+            {
+                foreach (KeyValuePair<string, Quote> pair in _quotes)
+                {
+                    quotes[pair.Key] = pair.Value;
+                }
+            }
+
+            List<BuyTargetReminderEventArgs> delivered =
+                new List<BuyTargetReminderEventArgs>();
+            lock (_tradeLedger.SyncRoot)
+            {
+                List<RebuyTarget> targets = _tradeLedger.GetOpenRebuyTargets();
+                if (targets.Count == 0) return;
+
+                List<BuyTargetReminderGroup> groups = BuyTargetReminderPolicy.EvaluateAll(
+                    targets,
+                    quotes,
+                    chinaNow,
+                    _state.Settings.StaleQuoteSeconds,
+                    _state.Settings.TradeReminderIntervalMinutes);
+                if (groups.Count == 0) return;
+
+                bool quiet = AlertPolicy.IsQuietTime(_state.Settings, chinaNow);
+                for (int i = 0; i < groups.Count; i++)
+                {
+                    BuyTargetReminderGroup group = groups[i];
+                    TradeAlertRecord record = new TradeAlertRecord();
+                    record.Type = NotificationTypes.BuyTarget;
+                    record.StockId = group.StockId;
+                    record.Code = group.Code;
+                    record.Name = group.Name;
+                    record.Price = group.Price;
+                    record.SuggestedQuantity = group.TotalQuantity;
+                    record.TriggeredAt = chinaNow;
+                    record.Reason = "interval";
+                    for (int j = 0; j < group.Decisions.Count; j++)
+                    {
+                        BuyTargetReminderDecision decision = group.Decisions[j];
+                        if (decision.IsFirstOfDay) record.Reason = "first";
+                        BuyTargetReminderPolicy.MarkReminded(decision.Target, chinaNow);
+                    }
+                    if (quiet)
+                    {
+                        record.SuppressedReason = AlertPolicy.QuietHoursReason;
+                    }
+                    else
+                    {
+                        delivered.Add(new BuyTargetReminderEventArgs(group, record));
+                    }
+                    _tradeLedger.Book.Alerts.Insert(0, record);
+                    while (_tradeLedger.Book.Alerts.Count > 1000)
+                    {
+                        _tradeLedger.Book.Alerts.RemoveAt(_tradeLedger.Book.Alerts.Count - 1);
+                    }
+                }
+
+                try
+                {
+                    _tradeStore.Save(_tradeLedger.Book);
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("Buy target reminder state save failed: " + ex.Message);
+                }
+            }
+
+            for (int i = 0; i < delivered.Count; i++)
+            {
+                EventHandler<BuyTargetReminderEventArgs> handler = BuyTargetReminderRaised;
+                if (handler != null) handler(this, delivered[i]);
+            }
         }
 
         private void ResetStartupFlags(List<StockConfig> stocks, DateTime chinaNow)

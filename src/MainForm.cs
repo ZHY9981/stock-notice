@@ -9,18 +9,47 @@ namespace StockNotice
 {
     public class MainForm : Form
     {
+        private const int StocksTabIndex = 0;
+        private const int TradeTabIndex = 1;
+        private const int IndustryTabIndex = 2;
+        private const int NotificationsTabIndex = 3;
+
         private readonly AppState _state;
         private readonly JsonStateStore _store;
         private readonly MarketDataService _marketData;
         private readonly MonitorService _monitor;
+        private readonly TradeLedger _tradeLedger;
+        private readonly TradeStore _tradeStore;
+        private readonly IndustryDataService _industryData;
+        private readonly IndustrySnapshotStore _industryStore;
+        private readonly NotificationStore _notificationStore;
+        private readonly NotificationBook _notificationBook;
+        private readonly bool _previewMode;
         private readonly bool _demoMode;
         private readonly StartupCheckResult _startupCheck;
         private readonly Icon _appIcon;
         private readonly Icon _trayIcon;
 
         private DataGridView _stockGrid;
-        private DataGridView _historyGrid;
-        private TabControl _tabs;
+        private DataGridView _tradeBatchGrid;
+        private DataGridView _tradeBuyGrid;
+        private DataGridView _tradeSellGrid;
+        private ComboBox _tradeBuyStockFilter;
+        private ComboBox _tradeSellStockFilter;
+        private bool _updatingTradeStockFilters;
+        private Label _tradePositionCountLabel;
+        private Label _tradeBuyCountLabel;
+        private Label _tradeSellCountLabel;
+        private IndustryPage _industryPage;
+        private DataGridView _notificationGrid;
+        private ComboBox _notificationTypeFilter;
+        private ComboBox _notificationDateFilter;
+        private TextBox _notificationSearch;
+        private Label _tradeSummaryLabel;
+        private Panel _pageHost;
+        private readonly List<Panel> _pagePanels = new List<Panel>();
+        private readonly List<Button> _navButtons = new List<Button>();
+        private int _selectedPageIndex;
         private Panel _emptyPanel;
         private Label _stockCountLabel;
         private Label _triggerCountLabel;
@@ -59,30 +88,41 @@ namespace StockNotice
         private bool _trayHintShown;
         private bool _headerCompact;
         private string _pendingNotificationStockId;
+        private string _pendingNotificationTradeStockId;
         private bool _pendingSummaryView;
         private string _alertBannerText;
         private DateTime _alertBannerUntil;
-        private readonly Font _tabFont;
-        private readonly Font _tabFontBold;
 
         public MainForm(
             AppState state,
             JsonStateStore store,
             MarketDataService marketData,
             MonitorService monitor,
+            TradeLedger tradeLedger,
+            TradeStore tradeStore,
+            IndustryDataService industryData,
+            IndustrySnapshotStore industryStore,
+            NotificationStore notificationStore,
+            NotificationBook notificationBook,
             bool demoMode,
+            bool previewMode,
             StartupCheckResult startupCheck)
         {
             _state = state;
             _store = store;
             _marketData = marketData;
             _monitor = monitor;
+            _tradeLedger = tradeLedger;
+            _tradeStore = tradeStore;
+            _industryData = industryData;
+            _industryStore = industryStore;
+            _notificationStore = notificationStore;
+            _notificationBook = notificationBook;
             _demoMode = demoMode;
+            _previewMode = previewMode;
             _startupCheck = startupCheck;
             _appIcon = AppResources.CreateAppIcon();
             _trayIcon = AppResources.CreateTrayIcon();
-            _tabFont = AppResources.Font(9F, FontStyle.Regular);
-            _tabFontBold = AppResources.Font(9F, FontStyle.Bold);
             _toolTip = new ToolTip();
             _toolTip.AutoPopDelay = 5000;
             _toolTip.InitialDelay = 350;
@@ -101,6 +141,7 @@ namespace StockNotice
             BuildTray();
 
             Load += MainForm_Load;
+            Shown += MainForm_Shown;
             FormClosing += MainForm_FormClosing;
             Resize += MainForm_Resize;
 
@@ -108,6 +149,8 @@ namespace StockNotice
             _monitor.SnapshotUpdated += Monitor_SnapshotUpdated;
             _monitor.DailySummaryRaised += Monitor_DailySummaryRaised;
             _monitor.IndexQuotesUpdated += Monitor_IndexQuotesUpdated;
+            _monitor.TradeReminderRaised += Monitor_TradeReminderRaised;
+            _monitor.BuyTargetReminderRaised += Monitor_BuyTargetReminderRaised;
 
             _uiTimer = new Timer();
             _uiTimer.Interval = 1000;
@@ -119,12 +162,20 @@ namespace StockNotice
         {
             _monitor.RebuildStockIndex();
             if (!_demoMode) _monitor.Start();
+            if (_industryPage != null) _industryPage.Start();
             if (_startupCheck != null && !_startupCheck.IsHealthy)
             {
                 ShowAlertBanner(_startupCheck.Summary, 12);
             }
             UpdateHeaderDensity();
             RefreshAll();
+            ReRegisterTrayIcon();
+            if (_previewMode) SelectPage(StocksTabIndex);
+        }
+
+        private void MainForm_Shown(object sender, EventArgs e)
+        {
+            ReRegisterTrayIcon();
         }
 
         private void BuildInterface()
@@ -132,17 +183,135 @@ namespace StockNotice
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
             root.ColumnCount = 1;
-            root.RowCount = 4;
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(64F)));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(52F)));
+            root.RowCount = 3;
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(70F)));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(32F)));
             Controls.Add(root);
 
             root.Controls.Add(BuildHeader(), 0, 0);
-            root.Controls.Add(BuildToolbar(), 0, 1);
-            root.Controls.Add(BuildContent(), 0, 2);
-            root.Controls.Add(BuildStatusBar(), 0, 3);
+            root.Controls.Add(BuildMainBody(), 0, 1);
+            root.Controls.Add(BuildStatusBar(), 0, 2);
+        }
+
+        private Control BuildMainBody()
+        {
+            TableLayoutPanel body = new TableLayoutPanel();
+            body.Dock = DockStyle.Fill;
+            body.ColumnCount = 2;
+            body.RowCount = 1;
+            body.BackColor = AppResources.Background;
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, AppResources.SF(196F)));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            body.Controls.Add(BuildSidebar(), 0, 0);
+            body.Controls.Add(BuildContent(), 1, 0);
+            return body;
+        }
+
+        private Control BuildSidebar()
+        {
+            Panel sidebar = new Panel();
+            sidebar.Dock = DockStyle.Fill;
+            sidebar.BackColor = AppResources.Header;
+            sidebar.Padding = AppResources.SPad(12, 16, 12, 14);
+
+            TableLayoutPanel layout = new TableLayoutPanel();
+            layout.Dock = DockStyle.Fill;
+            layout.ColumnCount = 1;
+            layout.RowCount = 4;
+            layout.BackColor = AppResources.Header;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(34F)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(248F)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(92F)));
+            sidebar.Controls.Add(layout);
+
+            Label caption = new Label();
+            caption.Text = "功能导航";
+            caption.ForeColor = AppResources.HeaderMuted;
+            caption.Font = AppResources.Font(8.5F, FontStyle.Bold);
+            caption.TextAlign = ContentAlignment.MiddleLeft;
+            caption.Dock = DockStyle.Fill;
+            layout.Controls.Add(caption, 0, 0);
+
+            FlowLayoutPanel nav = new FlowLayoutPanel();
+            nav.Dock = DockStyle.Fill;
+            nav.FlowDirection = FlowDirection.TopDown;
+            nav.WrapContents = false;
+            nav.BackColor = AppResources.Header;
+            string[] navText = new string[]
+            {
+                "行情总览",
+                "交易台账",
+                "行业板块",
+                "通知中心"
+            };
+            for (int i = 0; i < navText.Length; i++)
+            {
+                int pageIndex = i;
+                Button button = new Button();
+                button.Text = navText[i];
+                button.Tag = i;
+                button.Width = AppResources.S(170);
+                button.Height = AppResources.S(46);
+                button.Margin = AppResources.SPad(0, 0, 0, 7);
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderSize = 0;
+                button.TextAlign = ContentAlignment.MiddleLeft;
+                button.Padding = AppResources.SPad(14, 0, 0, 0);
+                button.Font = AppResources.Font(9.5F, FontStyle.Bold);
+                button.Cursor = Cursors.Hand;
+                button.UseVisualStyleBackColor = false;
+                button.Click += delegate { SelectPage(pageIndex); };
+                nav.Controls.Add(button);
+                _navButtons.Add(button);
+            }
+            layout.Controls.Add(nav, 0, 1);
+
+            Label spacer = new Label();
+            spacer.Dock = DockStyle.Fill;
+            spacer.BackColor = AppResources.Header;
+            layout.Controls.Add(spacer, 0, 2);
+
+            RoundedPanel footer = new RoundedPanel();
+            footer.Dock = DockStyle.Fill;
+            footer.CornerRadius = AppResources.S(7);
+            footer.DrawBorder = true;
+            footer.BorderColor = AppResources.HeaderLine;
+            footer.BackColor = Color.FromArgb(30, 41, 59);
+            Label footerText = new Label();
+            footerText.Dock = DockStyle.Fill;
+            footerText.Text = "后台运行\n关闭后隐藏到托盘\n再次打开恢复当前页面";
+            footerText.ForeColor = AppResources.HeaderMuted;
+            footerText.Padding = AppResources.SPad(12, 9, 8, 8);
+            footerText.Font = AppResources.Font(8F, FontStyle.Regular);
+            footer.Controls.Add(footerText);
+            layout.Controls.Add(footer, 0, 3);
+            return sidebar;
+        }
+
+        private void SelectPage(int pageIndex)
+        {
+            if (pageIndex < 0 || pageIndex >= _pagePanels.Count) return;
+            _selectedPageIndex = pageIndex;
+            for (int i = 0; i < _pagePanels.Count; i++)
+            {
+                _pagePanels[i].Visible = i == pageIndex;
+            }
+            for (int i = 0; i < _navButtons.Count; i++)
+            {
+                Button button = _navButtons[i];
+                bool selected = i == pageIndex;
+                button.BackColor = selected ? AppResources.Accent : AppResources.Header;
+                button.ForeColor = selected ? AppResources.OnAccent : AppResources.HeaderMuted;
+                button.FlatAppearance.MouseOverBackColor = selected
+                    ? AppResources.Accent
+                    : AppResources.HeaderLine;
+            }
+            if (pageIndex == IndustryTabIndex && _industryPage != null)
+            {
+                _industryPage.ActivatePage();
+            }
         }
 
         private Control BuildHeader()
@@ -150,7 +319,7 @@ namespace StockNotice
             Panel header = new Panel();
             header.Dock = DockStyle.Fill;
             header.BackColor = AppResources.Header;
-            header.Padding = AppResources.SPad(20, 0, 20, 0);
+            header.Padding = AppResources.SPad(22, 0, 22, 0);
 
             TableLayoutPanel bar = new TableLayoutPanel();
             bar.Dock = DockStyle.Fill;
@@ -171,13 +340,13 @@ namespace StockNotice
             brand.BackColor = AppResources.Header;
             brand.Anchor = AnchorStyles.Left;
             brand.Margin = Padding.Empty;
-            brand.Size = AppResources.SS(200, 64);
+            brand.Size = AppResources.SS(200, 70);
 
             RoundedPanel logo = new RoundedPanel();
             logo.DrawBorder = false;
             logo.CornerRadius = AppResources.S(17);
             logo.BackColor = AppResources.HeaderText;
-            logo.Location = AppResources.SP(0, 15);
+            logo.Location = AppResources.SP(0, 18);
             logo.Size = AppResources.SS(34, 34);
             Label logoText = new Label();
             logoText.Text = "A";
@@ -192,17 +361,11 @@ namespace StockNotice
             title.Text = "A股涨跌提醒";
             title.ForeColor = AppResources.HeaderText;
             title.Font = AppResources.Font(17F, FontStyle.Bold);
-            title.AutoSize = true;
-            title.Location = AppResources.SP(45, 9);
+            title.AutoSize = false;
+            title.TextAlign = ContentAlignment.MiddleLeft;
+            title.Location = AppResources.SP(45, 18);
+            title.Size = AppResources.SS(160, 34);
             brand.Controls.Add(title);
-
-            Label subtitle = new Label();
-            subtitle.Text = "每 5 秒检查行情 · 本地优先";
-            subtitle.ForeColor = AppResources.HeaderMuted;
-            subtitle.Font = AppResources.Font(8F, FontStyle.Regular);
-            subtitle.AutoSize = true;
-            subtitle.Location = AppResources.SP(47, 35);
-            brand.Controls.Add(subtitle);
             bar.Controls.Add(brand, 0, 0);
 
             FlowLayoutPanel metrics = new FlowLayoutPanel();
@@ -283,14 +446,14 @@ namespace StockNotice
             valueLabel.Text = "--";
             valueLabel.AutoSize = true;
             valueLabel.ForeColor = AppResources.HeaderText;
-            valueLabel.Font = AppResources.Font(13F, FontStyle.Bold);
+            valueLabel.Font = AppResources.Font(14F, FontStyle.Bold);
             valueLabel.Margin = Padding.Empty;
             block.Controls.Add(valueLabel, 0, 0);
 
             Label captionLabel = new Label();
             captionLabel.Text = caption;
             captionLabel.ForeColor = AppResources.HeaderMuted;
-            captionLabel.Font = AppResources.Font(8F, FontStyle.Regular);
+            captionLabel.Font = AppResources.Font(8.5F, FontStyle.Regular);
             captionLabel.AutoSize = true;
             captionLabel.Margin = AppResources.SPad(0, 1, 0, 0);
             block.Controls.Add(captionLabel, 0, 1);
@@ -302,7 +465,7 @@ namespace StockNotice
             Panel toolbar = new Panel();
             toolbar.Dock = DockStyle.Fill;
             toolbar.BackColor = AppResources.Surface;
-            toolbar.Padding = AppResources.SPad(22, 9, 22, 9);
+            toolbar.Padding = AppResources.SPad(22, 8, 22, 8);
 
             FlowLayoutPanel left = new FlowLayoutPanel();
             left.Dock = DockStyle.Left;
@@ -348,48 +511,492 @@ namespace StockNotice
         {
             Panel content = new Panel();
             content.Dock = DockStyle.Fill;
-            content.Padding = AppResources.SPad(22, 0, 22, 0);
+            content.Padding = AppResources.SPad(22, 18, 24, 14);
             content.BackColor = AppResources.Background;
 
-            _tabs = new TabControl();
-            _tabs.Dock = DockStyle.Fill;
-            _tabs.Font = AppResources.Font(9F, FontStyle.Regular);
-            _tabs.Padding = new Point(18, 6);
-            _tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
-            _tabs.SizeMode = TabSizeMode.Fixed;
-            _tabs.ItemSize = AppResources.SS(116, 34);
-            _tabs.DrawItem += Tabs_DrawItem;
+            _pageHost = new Panel();
+            _pageHost.Dock = DockStyle.Fill;
+            _pageHost.BackColor = AppResources.Background;
+            content.Controls.Add(_pageHost);
 
-            TabPage stocksTab = new TabPage("监控列表");
-            stocksTab.BackColor = AppResources.Background;
-            stocksTab.Padding = AppResources.SPad(0, 8, 0, 0);
-            stocksTab.Controls.Add(BuildStockWorkspace());
-            _tabs.TabPages.Add(stocksTab);
+            Panel stocksPage = CreatePagePanel();
+            stocksPage.Controls.Add(BuildStockWorkspace());
+            AddPage(stocksPage);
 
-            TabPage historyTab = new TabPage("触发记录");
-            historyTab.BackColor = AppResources.Background;
-            historyTab.Padding = AppResources.SPad(0, 8, 0, 0);
-            RoundedPanel historyCard = new RoundedPanel();
-            historyCard.Dock = DockStyle.Fill;
-            historyCard.BackColor = AppResources.Surface;
-            historyCard.Controls.Add(BuildHistoryGrid());
-            historyTab.Controls.Add(historyCard);
-            _tabs.TabPages.Add(historyTab);
+            Panel tradePage = CreatePagePanel();
+            tradePage.Controls.Add(BuildTradeWorkspace());
+            AddPage(tradePage);
 
-            content.Controls.Add(_tabs);
+            Panel industryPage = CreatePagePanel();
+            _industryPage = new IndustryPage(_industryData, _industryStore);
+            industryPage.Controls.Add(_industryPage);
+            AddPage(industryPage);
+
+            Panel notificationsPage = CreatePagePanel();
+            notificationsPage.Controls.Add(BuildNotificationWorkspace());
+            AddPage(notificationsPage);
+
+            SelectPage(StocksTabIndex);
             return content;
+        }
+
+        private Panel CreatePagePanel()
+        {
+            Panel page = new Panel();
+            page.Dock = DockStyle.Fill;
+            page.BackColor = AppResources.Background;
+            page.Visible = false;
+            return page;
+        }
+
+        private void AddPage(Panel page)
+        {
+            _pagePanels.Add(page);
+            _pageHost.Controls.Add(page);
+        }
+
+        private Control BuildTradeWorkspace()
+        {
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.BackColor = AppResources.Background;
+            root.ColumnCount = 1;
+            root.RowCount = 3;
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(30F)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 34F));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 66F));
+
+            _tradeSummaryLabel = new Label();
+            _tradeSummaryLabel.Dock = DockStyle.Fill;
+            _tradeSummaryLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _tradeSummaryLabel.Padding = AppResources.SPad(12, 0, 0, 0);
+            _tradeSummaryLabel.BackColor = AppResources.Background;
+            _tradeSummaryLabel.ForeColor = AppResources.Muted;
+            _tradeSummaryLabel.Font = AppResources.Font(8.5F, FontStyle.Regular);
+            root.Controls.Add(_tradeSummaryLabel, 0, 0);
+
+            RoundedPanel positionCard = new RoundedPanel();
+            positionCard.Dock = DockStyle.Fill;
+            positionCard.BackColor = AppResources.Surface;
+            positionCard.Margin = AppResources.SPad(0, 0, 0, 7);
+            positionCard.Padding = new Padding(1);
+            positionCard.Controls.Add(BuildTradePositionGrid());
+            root.Controls.Add(positionCard, 0, 1);
+
+            TableLayoutPanel pairedTrades = new TableLayoutPanel();
+            pairedTrades.Dock = DockStyle.Fill;
+            pairedTrades.BackColor = AppResources.Background;
+            pairedTrades.ColumnCount = 2;
+            pairedTrades.RowCount = 1;
+            pairedTrades.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            pairedTrades.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            pairedTrades.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            RoundedPanel buyCard = new RoundedPanel();
+            buyCard.Dock = DockStyle.Fill;
+            buyCard.BackColor = AppResources.Surface;
+            buyCard.Margin = AppResources.SPad(0, 0, 7, 0);
+            buyCard.Padding = new Padding(1);
+            buyCard.Controls.Add(BuildTradeBuyGrid());
+            pairedTrades.Controls.Add(buyCard, 0, 0);
+
+            RoundedPanel sellCard = new RoundedPanel();
+            sellCard.Dock = DockStyle.Fill;
+            sellCard.BackColor = AppResources.Surface;
+            sellCard.Padding = new Padding(1);
+            sellCard.Controls.Add(BuildTradeSellGrid());
+            pairedTrades.Controls.Add(sellCard, 1, 0);
+            root.Controls.Add(pairedTrades, 0, 2);
+            return root;
+        }
+
+        private Control BuildNotificationWorkspace()
+        {
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.BackColor = AppResources.Background;
+            root.ColumnCount = 1;
+            root.RowCount = 2;
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(50F)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Panel filters = new Panel();
+            filters.Dock = DockStyle.Fill;
+            filters.BackColor = AppResources.Surface;
+            filters.Padding = AppResources.SPad(12, 8, 12, 8);
+
+            FlowLayoutPanel left = new FlowLayoutPanel();
+            left.Dock = DockStyle.Left;
+            left.AutoSize = true;
+            left.WrapContents = false;
+
+            _notificationTypeFilter = CreateFilterCombo(
+                new string[] { "全部类型", "股票阈值", "卖出目标", "买入目标", "收盘汇总" },
+                128);
+            _notificationTypeFilter.SelectedIndexChanged += NotificationFilter_Changed;
+            left.Controls.Add(WithFilterLabel("类型", _notificationTypeFilter));
+
+            _notificationDateFilter = CreateFilterCombo(
+                new string[] { "全部日期", "今天", "近 7 天", "近 30 天" },
+                112);
+            _notificationDateFilter.SelectedIndexChanged += NotificationFilter_Changed;
+            left.Controls.Add(WithFilterLabel("日期", _notificationDateFilter));
+
+            _notificationSearch = new TextBox();
+            _notificationSearch.Width = AppResources.S(180);
+            _notificationSearch.Font = AppResources.Font(9F, FontStyle.Regular);
+            _notificationSearch.TextChanged += NotificationFilter_Changed;
+            left.Controls.Add(WithFilterLabel("股票", _notificationSearch));
+            filters.Controls.Add(left);
+
+            Label hint = new Label();
+            hint.Dock = DockStyle.Right;
+            hint.Width = AppResources.S(250);
+            hint.TextAlign = ContentAlignment.MiddleRight;
+            hint.ForeColor = AppResources.Muted;
+            hint.Font = AppResources.Font(8F, FontStyle.Regular);
+            hint.Text = "仅记录实际发出的通知";
+            filters.Controls.Add(hint);
+            root.Controls.Add(filters, 0, 0);
+
+            RoundedPanel card = new RoundedPanel();
+            card.Dock = DockStyle.Fill;
+            card.BackColor = AppResources.Surface;
+            card.Padding = new Padding(1);
+            _notificationGrid = CreateGrid();
+            _notificationGrid.RowTemplate.Height = AppResources.S(46);
+            AddGridColumn(_notificationGrid, "time", "通知时间", 15f, false);
+            AddGridColumn(_notificationGrid, "type", "类型", 10f, false);
+            AddGridColumn(_notificationGrid, "stock", "股票", 16f, false);
+            AddGridColumn(_notificationGrid, "price", "触发价", 9f, true);
+            AddGridColumn(_notificationGrid, "target", "目标价", 9f, true);
+            AddGridColumn(_notificationGrid, "quantity", "建议数量", 9f, true);
+            AddGridColumn(_notificationGrid, "content", "通知内容", 40f, false);
+            _notificationGrid.CellFormatting += NotificationGrid_CellFormatting;
+            _notificationGrid.CellMouseDown += NotificationGrid_CellMouseDown;
+            card.Controls.Add(_notificationGrid);
+            root.Controls.Add(card, 0, 1);
+            return root;
+        }
+
+        private static ComboBox CreateFilterCombo(string[] items, int width)
+        {
+            ComboBox combo = new ComboBox();
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.Font = AppResources.Font(9F, FontStyle.Regular);
+            combo.Width = AppResources.S(width);
+            combo.Items.AddRange(items);
+            combo.SelectedIndex = 0;
+            return combo;
+        }
+
+        private static Control WithFilterLabel(string caption, Control input)
+        {
+            FlowLayoutPanel row = new FlowLayoutPanel();
+            row.AutoSize = true;
+            row.WrapContents = false;
+            row.Margin = AppResources.SPad(0, 0, 12, 0);
+            Label label = new Label();
+            label.Text = caption;
+            label.AutoSize = true;
+            label.ForeColor = AppResources.Muted;
+            label.Margin = AppResources.SPad(0, 7, 6, 0);
+            row.Controls.Add(label);
+            row.Controls.Add(input);
+            return row;
+        }
+
+        private Control BuildTradePositionGrid()
+        {
+            TableLayoutPanel layout = new TableLayoutPanel();
+            layout.Dock = DockStyle.Fill;
+            layout.ColumnCount = 1;
+            layout.RowCount = 2;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(40F)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Button opening = CreateButton("+ 新增期初", 116, 28, true);
+            opening.Click += AddOpeningButton_Click;
+            layout.Controls.Add(
+                BuildTradeSectionHead(
+                    "持仓情况",
+                    out _tradePositionCountLabel,
+                    opening),
+                0,
+                0);
+
+            _tradeBatchGrid = CreateGrid();
+            _tradeBatchGrid.RowTemplate.Height = AppResources.S(36);
+            AddGridColumn(_tradeBatchGrid, "name", "股票", 17f, false);
+            AddGridColumn(_tradeBatchGrid, "buyTime", "建仓时间", 15f, false);
+            AddGridColumn(_tradeBatchGrid, "buyPrice", "持仓成本", 10f, true);
+            AddGridColumn(_tradeBatchGrid, "quantity", "持仓 / 初始数量", 14f, true);
+            AddGridColumn(_tradeBatchGrid, "target", "目标价 / 涨幅", 14f, true);
+            AddGridColumn(_tradeBatchGrid, "price", "现价", 9f, true);
+            AddGridColumn(_tradeBatchGrid, "profit", "浮动盈亏", 11f, true);
+            AddGridColumn(_tradeBatchGrid, "status", "状态", 10f, false);
+            _tradeBatchGrid.CellDoubleClick += TradeBatchGrid_CellDoubleClick;
+            _tradeBatchGrid.CellMouseDown += TradeBatchGrid_CellMouseDown;
+            _tradeBatchGrid.CellFormatting += TradeBatchGrid_CellFormatting;
+            layout.Controls.Add(_tradeBatchGrid, 0, 1);
+            return layout;
+        }
+
+        private Control BuildTradeBuyGrid()
+        {
+            TableLayoutPanel layout = new TableLayoutPanel();
+            layout.Dock = DockStyle.Fill;
+            layout.ColumnCount = 1;
+            layout.RowCount = 2;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(40F)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Button buy = CreateButton("+ 新增买入", 116, 28, true);
+            buy.Click += AddBuyButton_Click;
+            _tradeBuyStockFilter = CreateTradeStockFilter();
+            layout.Controls.Add(
+                BuildTradeSectionHead(
+                    "买入情况",
+                    out _tradeBuyCountLabel,
+                    buy,
+                    _tradeBuyStockFilter),
+                0,
+                0);
+
+            _tradeBuyGrid = CreateGrid();
+            _tradeBuyGrid.RowTemplate.Height = AppResources.S(36);
+            AddGridColumn(_tradeBuyGrid, "time", "时间", 18f, false);
+            AddGridColumn(_tradeBuyGrid, "name", "股票", 23f, false);
+            AddGridColumn(_tradeBuyGrid, "price", "价格", 12f, true);
+            AddGridColumn(_tradeBuyGrid, "quantity", "数量", 10f, true);
+            AddGridColumn(_tradeBuyGrid, "amount", "成交额", 16f, true);
+            AddGridColumn(_tradeBuyGrid, "fee", "费用", 10f, true);
+            AddGridColumn(_tradeBuyGrid, "result", "剩余持仓", 22f, false);
+            _tradeBuyGrid.CellDoubleClick += TradeBuyGrid_CellDoubleClick;
+            _tradeBuyGrid.CellMouseDown += TradeBuyGrid_CellMouseDown;
+            _tradeBuyGrid.CellFormatting += TradeBuyGrid_CellFormatting;
+            layout.Controls.Add(_tradeBuyGrid, 0, 1);
+            return layout;
+        }
+
+        private Control BuildTradeSellGrid()
+        {
+            TableLayoutPanel layout = new TableLayoutPanel();
+            layout.Dock = DockStyle.Fill;
+            layout.ColumnCount = 1;
+            layout.RowCount = 2;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(40F)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            Button sell = CreateButton("+ 新增卖出", 116, 28, true);
+            sell.Click += AddSellButton_Click;
+            _tradeSellStockFilter = CreateTradeStockFilter();
+            layout.Controls.Add(
+                BuildTradeSectionHead(
+                    "卖出情况",
+                    out _tradeSellCountLabel,
+                    sell,
+                    _tradeSellStockFilter),
+                0,
+                0);
+
+            _tradeSellGrid = CreateGrid();
+            _tradeSellGrid.RowTemplate.Height = AppResources.S(36);
+            AddGridColumn(_tradeSellGrid, "time", "时间", 18f, false);
+            AddGridColumn(_tradeSellGrid, "name", "股票", 23f, false);
+            AddGridColumn(_tradeSellGrid, "price", "价格", 12f, true);
+            AddGridColumn(_tradeSellGrid, "quantity", "数量", 10f, true);
+            AddGridColumn(_tradeSellGrid, "amount", "成交额", 16f, true);
+            AddGridColumn(_tradeSellGrid, "fee", "费用", 10f, true);
+            AddGridColumn(_tradeSellGrid, "result", "利润 / 回补", 22f, false);
+            _tradeSellGrid.CellDoubleClick += TradeSellGrid_CellDoubleClick;
+            _tradeSellGrid.CellMouseDown += TradeSellGrid_CellMouseDown;
+            _tradeSellGrid.CellFormatting += TradeSellGrid_CellFormatting;
+            layout.Controls.Add(_tradeSellGrid, 0, 1);
+            return layout;
+        }
+
+        private Control BuildTradeSectionHead(
+            string titleText,
+            out Label countLabel,
+            params Control[] actionControls)
+        {
+            TableLayoutPanel head = new TableLayoutPanel();
+            head.Dock = DockStyle.Fill;
+            head.ColumnCount = 1;
+            head.RowCount = 1;
+            head.BackColor = AppResources.Surface;
+            head.Padding = AppResources.SPad(0, 0, 0, 0);
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            head.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen line = new Pen(AppResources.Border))
+                {
+                    e.Graphics.DrawLine(line, 0, head.Height - 1, head.Width, head.Height - 1);
+                }
+            };
+
+            FlowLayoutPanel left = new FlowLayoutPanel();
+            left.Dock = DockStyle.Fill;
+            left.FlowDirection = FlowDirection.LeftToRight;
+            left.WrapContents = false;
+            left.BackColor = AppResources.Surface;
+            left.Padding = AppResources.SPad(12, 0, 0, 0);
+
+            Label title = new Label();
+            title.Text = titleText;
+            title.AutoSize = true;
+            title.Margin = AppResources.SPad(0, 9, 12, 0);
+            title.TextAlign = ContentAlignment.MiddleLeft;
+            title.ForeColor = AppResources.Text;
+            title.Font = AppResources.Font(9.5F, FontStyle.Bold);
+            left.Controls.Add(title);
+
+            countLabel = new Label();
+            countLabel.Text = "0 笔";
+            countLabel.AutoSize = true;
+            countLabel.Margin = AppResources.SPad(0, 9, 10, 0);
+            countLabel.TextAlign = ContentAlignment.MiddleLeft;
+            countLabel.ForeColor = AppResources.Muted;
+            countLabel.Font = AppResources.Font(8.5F, FontStyle.Bold);
+            left.Controls.Add(countLabel);
+
+            for (int i = 0; i < actionControls.Length; i++)
+            {
+                Control control = actionControls[i];
+                control.Margin = AppResources.SPad(0, 5, 8, 0);
+                left.Controls.Add(control);
+            }
+            head.Controls.Add(left, 0, 0);
+            return head;
+        }
+
+        private ComboBox CreateTradeStockFilter()
+        {
+            ComboBox filter = new ComboBox();
+            filter.DropDownStyle = ComboBoxStyle.DropDownList;
+            filter.Width = AppResources.S(150);
+            filter.Font = AppResources.Font(8.5F, FontStyle.Regular);
+            filter.SelectedIndexChanged += delegate { TradeStockFilter_Changed(); };
+            filter.Items.Add(new TradeStockFilterOption(string.Empty, "全部股票"));
+            filter.SelectedIndex = 0;
+            return filter;
+        }
+
+        private void TradeStockFilter_Changed()
+        {
+            if (_updatingTradeStockFilters) return;
+            RefreshTradeGrids();
+        }
+
+        private void RefreshTradeStockFilters()
+        {
+            if (_tradeBuyStockFilter == null || _tradeSellStockFilter == null) return;
+
+            string buyStockId = SelectedTradeStockId(_tradeBuyStockFilter);
+            string sellStockId = SelectedTradeStockId(_tradeSellStockFilter);
+            Dictionary<string, string> stocks = new Dictionary<string, string>();
+            for (int i = 0; i < _tradeLedger.Book.Batches.Count; i++)
+            {
+                TradeBatch batch = _tradeLedger.Book.Batches[i];
+                if (batch == null || string.IsNullOrEmpty(batch.StockId)) continue;
+                stocks[batch.StockId] = BuildTradeStockFilterText(batch.Name, batch.Code);
+            }
+            for (int i = 0; i < _tradeLedger.Book.Transactions.Count; i++)
+            {
+                TradeTransaction item = _tradeLedger.Book.Transactions[i];
+                if (item == null || string.IsNullOrEmpty(item.StockId)) continue;
+                stocks[item.StockId] = BuildTradeStockFilterText(item.Name, item.Code);
+            }
+
+            List<TradeStockFilterOption> options = new List<TradeStockFilterOption>();
+            foreach (KeyValuePair<string, string> item in stocks)
+            {
+                options.Add(new TradeStockFilterOption(item.Key, item.Value));
+            }
+            options.Sort(delegate(TradeStockFilterOption a, TradeStockFilterOption b)
+            {
+                return string.Compare(a.Display, b.Display, StringComparison.CurrentCulture);
+            });
+            options.Insert(0, new TradeStockFilterOption(string.Empty, "全部股票"));
+
+            _updatingTradeStockFilters = true;
+            try
+            {
+                PopulateTradeStockFilter(_tradeBuyStockFilter, options, buyStockId);
+                PopulateTradeStockFilter(_tradeSellStockFilter, options, sellStockId);
+            }
+            finally
+            {
+                _updatingTradeStockFilters = false;
+            }
+        }
+
+        private static void PopulateTradeStockFilter(
+            ComboBox filter,
+            List<TradeStockFilterOption> options,
+            string selectedStockId)
+        {
+            filter.BeginUpdate();
+            try
+            {
+                filter.Items.Clear();
+                int selectedIndex = 0;
+                for (int i = 0; i < options.Count; i++)
+                {
+                    filter.Items.Add(options[i]);
+                    if (!string.IsNullOrEmpty(selectedStockId)
+                        && string.Equals(
+                            options[i].StockId,
+                            selectedStockId,
+                            StringComparison.Ordinal))
+                    {
+                        selectedIndex = i;
+                    }
+                }
+                filter.SelectedIndex = selectedIndex;
+            }
+            finally
+            {
+                filter.EndUpdate();
+            }
+        }
+
+        private static string SelectedTradeStockId(ComboBox filter)
+        {
+            TradeStockFilterOption option = filter == null
+                ? null
+                : filter.SelectedItem as TradeStockFilterOption;
+            return option == null ? string.Empty : option.StockId;
+        }
+
+        private static bool MatchesTradeStockFilter(string selectedStockId, string stockId)
+        {
+            return string.IsNullOrEmpty(selectedStockId)
+                || string.Equals(selectedStockId, stockId, StringComparison.Ordinal);
+        }
+
+        private static string BuildTradeStockFilterText(string name, string code)
+        {
+            if (string.IsNullOrEmpty(code)) return name;
+            if (string.IsNullOrEmpty(name)) return code;
+            return name + " " + code;
         }
 
         private Control BuildStockWorkspace()
         {
-            SplitContainer split = new SplitContainer();
-            split.Dock = DockStyle.Fill;
-            split.Orientation = Orientation.Vertical;
-            split.FixedPanel = FixedPanel.Panel2;
-            split.Panel1MinSize = 0;
-            split.Panel2MinSize = 0;
-            split.SplitterWidth = AppResources.S(12);
-            split.BackColor = AppResources.Background;
+            TableLayoutPanel workspace = new TableLayoutPanel();
+            workspace.Dock = DockStyle.Fill;
+            workspace.ColumnCount = 1;
+            workspace.RowCount = 2;
+            workspace.BackColor = AppResources.Background;
+            workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(54F)));
+            workspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            workspace.Controls.Add(BuildToolbar(), 0, 0);
+
+            Panel body = new Panel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = AppResources.Background;
 
             RoundedPanel tableCard = new RoundedPanel();
             tableCard.Dock = DockStyle.Fill;
@@ -424,26 +1031,33 @@ namespace StockNotice
             tableCard.Margin = Padding.Empty;
             stack.Controls.Add(tableCard, 0, 0);
             stack.Controls.Add(BuildTimelineCard(), 0, 1);
-            split.Panel1.Controls.Add(stack);
-            split.Panel2.Controls.Add(BuildDetailPanel());
-
-            split.Resize += delegate
+            stack.Dock = DockStyle.Fill;
+            Control detail = BuildDetailPanel();
+            detail.Dock = DockStyle.None;
+            Panel gap = new Panel();
+            gap.Dock = DockStyle.None;
+            gap.BackColor = AppResources.Background;
+            Panel mainHost = new Panel();
+            mainHost.Dock = DockStyle.None;
+            mainHost.Controls.Add(stack);
+            body.Controls.Add(mainHost);
+            body.Controls.Add(gap);
+            body.Controls.Add(detail);
+            body.Resize += delegate
             {
-                if (split.Width <= split.SplitterWidth + AppResources.S(80)) return;
-                int target = split.Width - AppResources.S(312) - split.SplitterWidth;
-                int minimum = AppResources.S(80);
-                int maximum = split.Width - split.SplitterWidth - AppResources.S(80);
-                if (maximum < minimum) return;
-                try
-                {
-                    split.SplitterDistance = Math.Max(minimum, Math.Min(maximum, target));
-                }
-                catch (ArgumentOutOfRangeException)
-                {
-                    // WinForms can raise this during an intermediate layout pass.
-                }
+                int detailWidth = AppResources.S(312);
+                int gapWidth = AppResources.S(12);
+                int mainWidth = Math.Max(0, body.ClientSize.Width - detailWidth - gapWidth);
+                mainHost.Bounds = new Rectangle(0, 0, mainWidth, body.ClientSize.Height);
+                gap.Bounds = new Rectangle(mainWidth, 0, gapWidth, body.ClientSize.Height);
+                detail.Bounds = new Rectangle(
+                    mainWidth + gapWidth,
+                    0,
+                    detailWidth,
+                    body.ClientSize.Height);
             };
-            return split;
+            workspace.Controls.Add(body, 0, 1);
+            return workspace;
         }
 
         private Control BuildTimelineCard()
@@ -463,7 +1077,7 @@ namespace StockNotice
             };
             _timeline.ViewAllClicked += delegate
             {
-                if (_tabs != null) _tabs.SelectedIndex = 1;
+                SelectPage(NotificationsTabIndex);
             };
             card.Controls.Add(_timeline);
             return card;
@@ -687,64 +1301,6 @@ namespace StockNotice
             parent.Controls.Add(value);
         }
 
-        private void Tabs_DrawItem(object sender, DrawItemEventArgs e)
-        {
-            Rectangle tab = _tabs.GetTabRect(e.Index);
-            bool selected = _tabs.SelectedIndex == e.Index;
-
-            if (e.Index == 0)
-            {
-                // Paint only the empty parts of the tab strip. Filling the whole
-                // strip here would erase whichever tab the control drew first.
-                int firstLeft = tab.Left;
-                int lastRight = tab.Right;
-                for (int i = 1; i < _tabs.TabPages.Count; i++)
-                {
-                    Rectangle other = _tabs.GetTabRect(i);
-                    if (other.Left < firstLeft) firstLeft = other.Left;
-                    if (other.Right > lastRight) lastRight = other.Right;
-                }
-
-                using (SolidBrush strip = new SolidBrush(AppResources.Surface))
-                {
-                    if (firstLeft > 0)
-                    {
-                        e.Graphics.FillRectangle(strip, 0, tab.Top, firstLeft, tab.Height);
-                    }
-                    if (lastRight < _tabs.Width)
-                    {
-                        e.Graphics.FillRectangle(strip, lastRight, tab.Top, _tabs.Width - lastRight, tab.Height);
-                    }
-                }
-            }
-
-            using (SolidBrush back = new SolidBrush(AppResources.Surface))
-            {
-                e.Graphics.FillRectangle(back, tab);
-            }
-
-            using (Pen border = new Pen(AppResources.Border))
-            {
-                e.Graphics.DrawLine(border, tab.Left, tab.Bottom - 1, tab.Right, tab.Bottom - 1);
-            }
-
-            if (selected)
-            {
-                using (SolidBrush accent = new SolidBrush(AppResources.Accent))
-                {
-                    e.Graphics.FillRectangle(accent, tab.Left + 1, tab.Top + 1, tab.Width - 2, 2);
-                }
-            }
-
-            TextRenderer.DrawText(
-                e.Graphics,
-                _tabs.TabPages[e.Index].Text,
-                selected ? _tabFontBold : _tabFont,
-                tab,
-                selected ? AppResources.Text : AppResources.Muted,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
-
         private Control BuildStockGrid()
         {
             _stockGrid = CreateGrid();
@@ -761,21 +1317,6 @@ namespace StockNotice
             _stockGrid.CellMouseDown += StockGrid_CellMouseDown;
             _stockGrid.SelectionChanged += delegate { RefreshDetailPanel(); };
             return _stockGrid;
-        }
-
-        private Control BuildHistoryGrid()
-        {
-            _historyGrid = CreateGrid();
-            AddGridColumn(_historyGrid, "time", "触发时间", 130F, true);
-            AddGridColumn(_historyGrid, "stock", "股票", 190F, false);
-            AddGridColumn(_historyGrid, "direction", "方向", 80F, false);
-            AddGridColumn(_historyGrid, "change", "涨跌幅", 90F, true);
-            AddGridColumn(_historyGrid, "price", "价格", 90F, true);
-            AddGridColumn(_historyGrid, "level", "档位", 80F, true);
-            AddGridColumn(_historyGrid, "number", "通知序号", 90F, true);
-            AddGridColumn(_historyGrid, "reason", "触发原因", 120F, false);
-            _historyGrid.CellFormatting += HistoryGrid_CellFormatting;
-            return _historyGrid;
         }
 
         private Panel BuildEmptyPanel()
@@ -844,7 +1385,7 @@ namespace StockNotice
             _statusLabel.Dock = DockStyle.Right;
             _statusLabel.Width = AppResources.S(560);
             _statusLabel.ForeColor = AppResources.HeaderMuted;
-            _statusLabel.Font = AppResources.Font(8F, FontStyle.Regular);
+            _statusLabel.Font = AppResources.Font(8.5F, FontStyle.Regular);
             status.Controls.Add(_statusLabel);
 
             _providerLabel = new Label();
@@ -886,12 +1427,12 @@ namespace StockNotice
             grid.EnableHeadersVisualStyles = false;
             grid.ColumnHeadersDefaultCellStyle.BackColor = AppResources.GridHeaderBackground;
             grid.ColumnHeadersDefaultCellStyle.ForeColor = AppResources.Muted;
-            grid.ColumnHeadersDefaultCellStyle.Font = AppResources.Font(8.5F, FontStyle.Bold);
+            grid.ColumnHeadersDefaultCellStyle.Font = AppResources.Font(9F, FontStyle.Bold);
             grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = AppResources.GridHeaderBackground;
             grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = AppResources.Muted;
             grid.DefaultCellStyle.BackColor = AppResources.Surface;
             grid.DefaultCellStyle.ForeColor = AppResources.Text;
-            grid.DefaultCellStyle.Font = AppResources.Font(9F, FontStyle.Regular);
+            grid.DefaultCellStyle.Font = AppResources.Font(9.5F, FontStyle.Regular);
             grid.DefaultCellStyle.SelectionBackColor = AppResources.GridRowSelection;
             grid.DefaultCellStyle.SelectionForeColor = AppResources.Text;
             grid.DefaultCellStyle.Padding = AppResources.SPad(8, 0, 8, 0);
@@ -963,6 +1504,7 @@ namespace StockNotice
             button.TextImageRelation = TextImageRelation.ImageBeforeText;
             button.ImageAlign = string.IsNullOrEmpty(text) ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
             button.TextAlign = ContentAlignment.MiddleCenter;
+            button.AutoEllipsis = true;
             button.Padding = string.IsNullOrEmpty(text)
                 ? Padding.Empty
                 : AppResources.SPad(8, 0, 9, 0);
@@ -994,6 +1536,7 @@ namespace StockNotice
             button.TextImageRelation = TextImageRelation.ImageBeforeText;
             button.ImageAlign = string.IsNullOrEmpty(text) ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
             button.TextAlign = ContentAlignment.MiddleCenter;
+            button.AutoEllipsis = true;
             button.Padding = string.IsNullOrEmpty(text)
                 ? Padding.Empty
                 : AppResources.SPad(8, 0, 9, 0);
@@ -1004,26 +1547,39 @@ namespace StockNotice
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
             if (_allowExit) return;
+
+            // Windows shutdown/logoff must not be blocked by the tray behavior.
+            if (e.CloseReason == CloseReason.WindowsShutDown
+                || e.CloseReason == CloseReason.TaskManagerClosing)
+            {
+                _allowExit = true;
+                _uiTimer.Stop();
+                _monitor.Stop();
+                _tray.Visible = false;
+                return;
+            }
+
+            AppLogger.Info("Main window closing (" + e.CloseReason + "); hiding to system tray.");
             e.Cancel = true;
-            Hide();
+            BeginInvoke(new MethodInvoker(delegate
+            {
+                Hide();
+                ReRegisterTrayIcon();
+            }));
             if (!_trayHintShown)
             {
                 _trayHintShown = true;
                 _tray.ShowBalloonTip(
                     3500,
-                    "股票涨跌提醒仍在后台运行",
-                    "程序会继续检查行情。双击托盘图标可重新打开主窗口。",
+                    "股票涨跌提醒已隐藏到系统托盘",
+                    "行情监控继续运行。双击托盘图标，或再次双击桌面快捷方式即可打开。",
                     ToolTipIcon.Info);
             }
         }
 
         private void MainForm_Resize(object sender, EventArgs e)
         {
-            if (WindowState == FormWindowState.Minimized)
-            {
-                Hide();
-                return;
-            }
+            if (WindowState == FormWindowState.Minimized) return;
             UpdateHeaderDensity();
         }
 
@@ -1047,6 +1603,7 @@ namespace StockNotice
         private void ShowTestNotification()
         {
             _pendingNotificationStockId = null;
+            _pendingNotificationTradeStockId = null;
             _tray.ShowBalloonTip(
                 5000,
                 "贵州茅台 上涨 3.20%",
@@ -1055,6 +1612,448 @@ namespace StockNotice
             if (_state.Settings.SoundEnabled) SystemSounds.Exclamation.Play();
             _tray.Text = "股票涨跌提醒 · 测试通知";
             ShowAlertBanner("测试通知 · 贵州茅台上涨 3.20% · 当前价格 1588.00", 12);
+        }
+
+        private void AddBuyButton_Click(object sender, EventArgs e)
+        {
+            AddBuyLike(TradeKinds.Buy);
+        }
+
+        private void AddOpeningButton_Click(object sender, EventArgs e)
+        {
+            AddBuyLike(TradeKinds.Opening);
+        }
+
+        private void AddBuyLike(string kind)
+        {
+            using (TradeEntryForm form = new TradeEntryForm(
+                _marketData,
+                _state,
+                _tradeLedger,
+                kind,
+                null))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+
+                StockConfig stock = FindTradeStock(form.ResolvedStock);
+                bool stockAdded = stock == null;
+                if (stock == null) stock = form.ResolvedStock;
+                form.Execution.StockId = stock.Id;
+                form.Execution.Name = stock.Name;
+
+                TradeOperationResult result;
+                lock (_tradeLedger.SyncRoot)
+                {
+                    result = kind == TradeKinds.Opening
+                        ? _tradeLedger.AddOpeningPosition(form.Execution, form.TargetPercent)
+                        : _tradeLedger.AddBuy(
+                            form.Execution,
+                            form.TargetPercent,
+                            form.RebuyTargetId);
+                }
+                if (!result.Success)
+                {
+                    ShowTradeError(result.Error);
+                    return;
+                }
+
+                if (stockAdded)
+                {
+                    _state.Stocks.Add(stock);
+                    _state.Runtime.Remove(stock.Id);
+                    _monitor.RebuildStockIndex();
+                    SaveState();
+                }
+                SaveTradeBook();
+                RefreshAll();
+            }
+        }
+
+        private void AddSellButton_Click(object sender, EventArgs e)
+        {
+            string batchId = SelectedTradeBatchId();
+            if (_tradeLedger.GetOpenBatches().Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    "当前没有可卖出的买入批次，请先新增买入或期初持仓。",
+                    "新增卖出",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            using (TradeSellForm form = new TradeSellForm(
+                _tradeLedger,
+                null,
+                batchId,
+                _state.Settings.TradeDefaultBuyTargetPercent))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                TradeOperationResult result;
+                lock (_tradeLedger.SyncRoot)
+                {
+                    result = _tradeLedger.AddSell(
+                        form.BatchId,
+                        form.Execution,
+                        form.RebuyEnabled,
+                        form.RebuyTargetPercent);
+                }
+                if (!result.Success)
+                {
+                    ShowTradeError(result.Error);
+                    return;
+                }
+                SaveTradeBook();
+                RefreshAll();
+            }
+        }
+
+        private void EditSelectedTradeFromGrid(DataGridView grid)
+        {
+            EditTradeTransaction(GetSelectedTradeTransaction(grid));
+        }
+
+        private void EditTradeTransaction(TradeTransaction selected)
+        {
+            if (selected == null) return;
+            if (selected.Kind == TradeKinds.Sell)
+            {
+                using (TradeSellForm form = new TradeSellForm(
+                    _tradeLedger,
+                    selected,
+                    selected.BatchId,
+                    _state.Settings.TradeDefaultBuyTargetPercent))
+                {
+                    if (form.ShowDialog(this) != DialogResult.OK) return;
+                    TradeOperationResult result;
+                    lock (_tradeLedger.SyncRoot)
+                    {
+                        result = _tradeLedger.UpdateSell(
+                            selected.Id,
+                            form.BatchId,
+                            form.Execution,
+                            form.RebuyEnabled,
+                            form.RebuyTargetPercent);
+                    }
+                    if (!result.Success)
+                    {
+                        ShowTradeError(result.Error);
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                using (TradeEntryForm form = new TradeEntryForm(
+                    _marketData,
+                    _state,
+                    _tradeLedger,
+                    selected.Kind,
+                    selected))
+                {
+                    if (form.ShowDialog(this) != DialogResult.OK) return;
+                    form.Execution.StockId = selected.StockId;
+                    form.Execution.Code = selected.Code;
+                    form.Execution.Market = selected.Market;
+                    form.Execution.Name = selected.Name;
+                    TradeOperationResult result;
+                    lock (_tradeLedger.SyncRoot)
+                    {
+                        result = _tradeLedger.UpdateBuyWithRebuyTarget(
+                            selected.Id,
+                            form.Execution,
+                            form.TargetPercent,
+                            form.RebuyTargetId);
+                    }
+                    if (!result.Success)
+                    {
+                        ShowTradeError(result.Error);
+                        return;
+                    }
+                }
+            }
+
+            SaveTradeBook();
+            RefreshAll();
+        }
+
+        private void DeleteSelectedTradeFromGrid(DataGridView grid, string recordName)
+        {
+            DeleteTradeTransaction(GetSelectedTradeTransaction(grid), recordName);
+        }
+
+        private void DeleteTradeTransaction(TradeTransaction selected, string recordName)
+        {
+            if (selected == null) return;
+            DialogResult answer = MessageBox.Show(
+                this,
+                "确定删除这条" + recordName + "记录吗？",
+                "删除" + recordName,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes) return;
+
+            TradeOperationResult result;
+            lock (_tradeLedger.SyncRoot)
+            {
+                result = _tradeLedger.DeleteTransaction(selected.Id);
+            }
+            if (!result.Success)
+            {
+                ShowTradeError(result.Error);
+                return;
+            }
+            SaveTradeBook();
+            RefreshAll();
+        }
+
+        private StockConfig FindTradeStock(StockConfig requested)
+        {
+            for (int i = 0; i < _state.Stocks.Count; i++)
+            {
+                StockConfig existing = _state.Stocks[i];
+                if (existing != null
+                    && string.Equals(existing.Code, requested.Code, StringComparison.Ordinal)
+                    && string.Equals(existing.Market, requested.Market, StringComparison.Ordinal))
+                {
+                    return existing;
+                }
+            }
+            return null;
+        }
+
+        private TradeTransaction GetSelectedTradeTransaction(DataGridView grid)
+        {
+            if (grid == null || grid.SelectedRows.Count == 0)
+            {
+                return null;
+            }
+            string id = Convert.ToString(grid.SelectedRows[0].Tag);
+            return _tradeLedger.GetTransaction(id);
+        }
+
+        private TradeTransaction GetBuyTransactionForBatch(string batchId)
+        {
+            if (string.IsNullOrEmpty(batchId)) return null;
+            for (int i = 0; i < _tradeLedger.Book.Transactions.Count; i++)
+            {
+                TradeTransaction item = _tradeLedger.Book.Transactions[i];
+                if (item != null
+                    && item.Kind != TradeKinds.Sell
+                    && string.Equals(item.BatchId, batchId, StringComparison.Ordinal))
+                {
+                    return item;
+                }
+            }
+            return null;
+        }
+
+        private string SelectedTradeBatchId()
+        {
+            if (_tradeBatchGrid == null || _tradeBatchGrid.SelectedRows.Count == 0) return null;
+            return Convert.ToString(_tradeBatchGrid.SelectedRows[0].Tag);
+        }
+
+        private void TradeBatchGrid_CellMouseDown(
+            object sender,
+            DataGridViewCellMouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0) return;
+            _tradeBatchGrid.ClearSelection();
+            _tradeBatchGrid.Rows[e.RowIndex].Selected = true;
+
+            string batchId = Convert.ToString(_tradeBatchGrid.Rows[e.RowIndex].Tag);
+            TradeBatch batch = _tradeLedger.GetBatch(batchId);
+            TradeTransaction transaction = GetBuyTransactionForBatch(batchId);
+            ContextMenuStrip menu = CreateTradeContextMenu();
+            if (batch != null && batch.RemainingQuantity > 0)
+            {
+                menu.Items.Add("卖出该持仓", null, delegate { SellTradeBatch(batchId); });
+            }
+            if (transaction != null)
+            {
+                menu.Items.Add("修改持仓", null, delegate { EditTradeTransaction(transaction); });
+                menu.Items.Add("删除持仓", null, delegate { DeleteTradeTransaction(transaction, "持仓"); });
+            }
+            else
+            {
+                menu.Items.Add("找不到对应买入记录").Enabled = false;
+            }
+            menu.Show(new Point(
+                Cursor.Position.X + AppResources.S(8),
+                Cursor.Position.Y + 4));
+        }
+
+        private void TradeBuyGrid_CellMouseDown(
+            object sender,
+            DataGridViewCellMouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0) return;
+            _tradeBuyGrid.ClearSelection();
+            _tradeBuyGrid.Rows[e.RowIndex].Selected = true;
+            TradeTransaction transaction = GetSelectedTradeTransaction(_tradeBuyGrid);
+            if (transaction == null) return;
+            string name = transaction.Kind == TradeKinds.Opening ? "期初持仓" : "买入";
+            ContextMenuStrip menu = CreateTradeContextMenu();
+            menu.Items.Add("修改" + name, null, delegate { EditTradeTransaction(transaction); });
+            menu.Items.Add("删除" + name, null, delegate { DeleteTradeTransaction(transaction, name); });
+            menu.Show(new Point(
+                Cursor.Position.X + AppResources.S(8),
+                Cursor.Position.Y + 4));
+        }
+
+        private void TradeSellGrid_CellMouseDown(
+            object sender,
+            DataGridViewCellMouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0) return;
+            _tradeSellGrid.ClearSelection();
+            _tradeSellGrid.Rows[e.RowIndex].Selected = true;
+            TradeTransaction transaction = GetSelectedTradeTransaction(_tradeSellGrid);
+            if (transaction == null) return;
+            ContextMenuStrip menu = CreateTradeContextMenu();
+            menu.Items.Add("修改卖出", null, delegate { EditTradeTransaction(transaction); });
+            menu.Items.Add("删除卖出", null, delegate { DeleteTradeTransaction(transaction, "卖出"); });
+            menu.Show(new Point(
+                Cursor.Position.X + AppResources.S(8),
+                Cursor.Position.Y + 4));
+        }
+
+        private static ContextMenuStrip CreateTradeContextMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Font = AppResources.Font(9F, FontStyle.Regular);
+            return menu;
+        }
+
+        private void TradeBatchGrid_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0) return;
+            string batchId = Convert.ToString(_tradeBatchGrid.Rows[e.RowIndex].Tag);
+            EditTradeTransaction(GetBuyTransactionForBatch(batchId));
+        }
+
+        private void SellTradeBatch(string batchId)
+        {
+            using (TradeSellForm form = new TradeSellForm(
+                _tradeLedger,
+                null,
+                batchId,
+                _state.Settings.TradeDefaultBuyTargetPercent))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                TradeOperationResult result;
+                lock (_tradeLedger.SyncRoot)
+                {
+                    result = _tradeLedger.AddSell(
+                        form.BatchId,
+                        form.Execution,
+                        form.RebuyEnabled,
+                        form.RebuyTargetPercent);
+                }
+                if (!result.Success)
+                {
+                    ShowTradeError(result.Error);
+                    return;
+                }
+                SaveTradeBook();
+                RefreshAll();
+            }
+        }
+
+        private void TradeBuyGrid_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex >= 0) EditSelectedTradeFromGrid(_tradeBuyGrid);
+        }
+
+        private void TradeSellGrid_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex >= 0) EditSelectedTradeFromGrid(_tradeSellGrid);
+        }
+
+        private void TradeBatchGrid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            string column = _tradeBatchGrid.Columns[e.ColumnIndex].Name;
+            if (column == "profit")
+            {
+                decimal profit;
+                if (decimal.TryParse(Convert.ToString(e.Value), out profit))
+                {
+                    e.CellStyle.ForeColor = AppResources.ChangeColor(profit);
+                    e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
+                }
+            }
+            else if (column == "status")
+            {
+                string status = Convert.ToString(e.Value);
+                if (status == "达到目标")
+                {
+                    e.CellStyle.ForeColor = AppResources.Up;
+                    e.CellStyle.SelectionForeColor = AppResources.Up;
+                }
+            }
+        }
+
+        private void TradeBuyGrid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            string column = _tradeBuyGrid.Columns[e.ColumnIndex].Name;
+            if (column != "result") return;
+            string status = Convert.ToString(e.Value);
+            e.CellStyle.ForeColor = status.IndexOf("已全部卖出", StringComparison.Ordinal) >= 0
+                ? AppResources.Muted
+                : AppResources.Up;
+            e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
+        }
+
+        private void TradeSellGrid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            string column = _tradeSellGrid.Columns[e.ColumnIndex].Name;
+            if (column == "result")
+            {
+                decimal profit;
+                string text = Convert.ToString(e.Value);
+                int separator = text.IndexOf(" / ", StringComparison.Ordinal);
+                string profitText = separator >= 0 ? text.Substring(0, separator) : text;
+                if (decimal.TryParse(profitText, out profit))
+                {
+                    e.CellStyle.ForeColor = AppResources.ChangeColor(profit);
+                    e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
+                }
+            }
+        }
+
+        private void SaveTradeBook()
+        {
+            try
+            {
+                lock (_tradeLedger.SyncRoot)
+                {
+                    _tradeStore.Save(_tradeLedger.Book);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    "交易记录保存失败：" + ex.Message,
+                    "交易记录",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void ShowTradeError(string message)
+        {
+            MessageBox.Show(
+                this,
+                message,
+                "交易记录",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
 
         private void AddButton_Click(object sender, EventArgs e)
@@ -1067,7 +2066,7 @@ namespace StockNotice
                 _monitor.RebuildStockIndex();
                 _monitor.ResetRuntimeForStock(form.Stock.Id);
                 SaveState();
-                _tabs.SelectedIndex = 0;
+                SelectPage(StocksTabIndex);
                 RefreshAll();
                 SelectStock(form.Stock.Id);
             }
@@ -1164,6 +2163,25 @@ namespace StockNotice
                 return;
             }
 
+            List<TradeBatch> openBatches = _tradeLedger.GetOpenBatches();
+            for (int i = 0; i < openBatches.Count; i++)
+            {
+                if (!string.Equals(
+                    openBatches[i].StockId,
+                    selected.Id,
+                    StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                MessageBox.Show(
+                    this,
+                    "这只股票还有未卖完的交易批次。请先在“交易记录”中处理持仓，不能直接删除监控股票。",
+                    "删除股票",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
             DialogResult answer = MessageBox.Show(
                 this,
                 "确定删除“" + selected.Name + "（" + selected.Code + "）”吗？",
@@ -1210,8 +2228,393 @@ namespace StockNotice
         {
             RefreshStockGrid();
             RefreshTimeline();
-            RefreshHistoryGrid();
+            RefreshNotificationGrid();
+            lock (_tradeLedger.SyncRoot)
+            {
+                RefreshTradeGrids();
+            }
             RefreshStats();
+        }
+
+        private void RefreshTradeGrids()
+        {
+            if (_tradeBatchGrid == null || _tradeBuyGrid == null || _tradeSellGrid == null) return;
+            RefreshTradeStockFilters();
+            string buyStockId = SelectedTradeStockId(_tradeBuyStockFilter);
+            string sellStockId = SelectedTradeStockId(_tradeSellStockFilter);
+
+            _tradeBatchGrid.Rows.Clear();
+            _tradeBuyGrid.Rows.Clear();
+            _tradeSellGrid.Rows.Clear();
+
+            List<TradeBatch> batches = new List<TradeBatch>(_tradeLedger.Book.Batches);
+            batches.Sort(delegate(TradeBatch a, TradeBatch b)
+            {
+                if (a == null || b == null) return 0;
+                return b.BoughtAt.CompareTo(a.BoughtAt);
+            });
+
+            int openCount = 0;
+            int holdingQuantity = 0;
+            int openRebuyQuantity = 0;
+            decimal totalProfit = 0m;
+            decimal totalFees = 0m;
+            decimal totalFloatingProfit = 0m;
+            for (int i = 0; i < batches.Count; i++)
+            {
+                TradeBatch batch = batches[i];
+                if (batch == null) continue;
+                decimal profit = _tradeLedger.GetRealizedProfit(batch.Id);
+                totalProfit += profit;
+                if (batch.RemainingQuantity <= 0) continue;
+
+                openCount++;
+                holdingQuantity += batch.RemainingQuantity;
+
+                Quote quote = _monitor.GetQuote(batch.StockId);
+                string status;
+                string currentPriceText = "--";
+                string floatingProfitText = "--";
+                if (quote != null && quote.IsValid && quote.Price >= batch.TargetPrice)
+                {
+                    status = "达到目标";
+                }
+                else
+                {
+                    status = "持仓中";
+                }
+                if (quote != null && quote.IsValid)
+                {
+                    decimal floatingProfit =
+                        (quote.Price - batch.BuyPrice) * batch.RemainingQuantity;
+                    totalFloatingProfit += floatingProfit;
+                    currentPriceText = AppResources.FormatPrice(quote.Price);
+                    floatingProfitText = floatingProfit.ToString("0.00");
+                }
+
+                int rowIndex = _tradeBatchGrid.Rows.Add(
+                    BuildTradeStockText(batch.Name, batch.Code),
+                    batch.BoughtAt.ToString("yyyy-MM-dd HH:mm"),
+                    AppResources.FormatPrice(batch.BuyPrice),
+                    batch.RemainingQuantity.ToString()
+                        + " / " + batch.BuyQuantity.ToString(),
+                    AppResources.FormatPrice(batch.TargetPrice)
+                        + " / " + batch.TargetPercent.ToString("0.##") + "%",
+                    currentPriceText,
+                    floatingProfitText,
+                    status);
+                _tradeBatchGrid.Rows[rowIndex].Tag = batch.Id;
+            }
+            for (int i = 0; i < _tradeLedger.Book.RebuyTargets.Count; i++)
+            {
+                RebuyTarget target = _tradeLedger.Book.RebuyTargets[i];
+                if (target != null && target.Enabled && target.RemainingQuantity > 0)
+                {
+                    openRebuyQuantity += target.RemainingQuantity;
+                }
+            }
+
+            List<TradeTransaction> transactions =
+                new List<TradeTransaction>(_tradeLedger.Book.Transactions);
+            transactions.Sort(delegate(TradeTransaction a, TradeTransaction b)
+            {
+                if (a == null || b == null) return 0;
+                return b.TradedAt.CompareTo(a.TradedAt);
+            });
+
+            int soldQuantity = 0;
+            int buyRecordCount = 0;
+            int sellRecordCount = 0;
+            for (int i = 0; i < transactions.Count; i++)
+            {
+                TradeTransaction item = transactions[i];
+                if (item == null) continue;
+                totalFees += item.Fee;
+                TradeBatch batch = _tradeLedger.GetBatch(item.BatchId);
+                if (item.Kind == TradeKinds.Sell)
+                {
+                    soldQuantity += item.Quantity;
+                    if (!MatchesTradeStockFilter(sellStockId, item.StockId)) continue;
+                    sellRecordCount++;
+                    string realizedProfitText = batch == null
+                        ? "--"
+                        : ((item.Price - batch.BuyPrice) * item.Quantity).ToString("0.00");
+                    RebuyTarget target = _tradeLedger.GetRebuyTargetForSell(item.Id);
+                    string rebuyText;
+                    if (target == null || !target.Enabled)
+                    {
+                        rebuyText = "未启用";
+                    }
+                    else if (target.RemainingQuantity <= 0)
+                    {
+                        rebuyText = "已完成";
+                    }
+                    else
+                    {
+                        rebuyText = "待回补 " + target.RemainingQuantity.ToString() + " 股";
+                    }
+
+                    int sellRowIndex = _tradeSellGrid.Rows.Add(
+                        item.TradedAt.ToString("yyyy-MM-dd HH:mm"),
+                        BuildTradeStockText(item.Name, item.Code),
+                        AppResources.FormatPrice(item.Price),
+                        item.Quantity.ToString(),
+                        AppResources.FormatPrice(item.Amount),
+                        AppResources.FormatPrice(item.Fee),
+                        realizedProfitText + " / " + rebuyText);
+                    _tradeSellGrid.Rows[sellRowIndex].Tag = item.Id;
+                }
+                else if (item.Kind == TradeKinds.Buy)
+                {
+                    if (!MatchesTradeStockFilter(buyStockId, item.StockId)) continue;
+                    buyRecordCount++;
+                    string statusText;
+                    if (batch == null)
+                    {
+                        statusText = "对应持仓缺失";
+                    }
+                    else if (batch.RemainingQuantity <= 0)
+                    {
+                        statusText = "已全部卖出";
+                    }
+                    else
+                    {
+                        statusText = "剩余 " + batch.RemainingQuantity.ToString() + " 股";
+                    }
+                    if (item.RebuyAppliedQuantity > 0)
+                    {
+                        statusText += " · 已回补 " + item.RebuyAppliedQuantity.ToString() + " 股";
+                    }
+
+                    int buyRowIndex = _tradeBuyGrid.Rows.Add(
+                        item.TradedAt.ToString("yyyy-MM-dd HH:mm"),
+                        BuildTradeStockText(item.Name, item.Code),
+                        AppResources.FormatPrice(item.Price),
+                        item.Quantity.ToString(),
+                        AppResources.FormatPrice(item.Amount),
+                        AppResources.FormatPrice(item.Fee),
+                        statusText);
+                    _tradeBuyGrid.Rows[buyRowIndex].Tag = item.Id;
+                }
+            }
+
+            if (_tradePositionCountLabel != null)
+            {
+                _tradePositionCountLabel.Text = openCount.ToString() + " 笔持仓";
+            }
+            if (_tradeBuyCountLabel != null)
+            {
+                _tradeBuyCountLabel.Text = buyRecordCount.ToString() + " 笔买入";
+            }
+            if (_tradeSellCountLabel != null)
+            {
+                _tradeSellCountLabel.Text = sellRecordCount.ToString() + " 笔卖出";
+            }
+            if (_tradeSummaryLabel != null)
+            {
+                _tradeSummaryLabel.Text = _tradeLedger.Book.Batches.Count == 0
+                    ? "还没有交易记录。可在持仓、买入或卖出区域左上角新增记录。"
+                    : "持仓 "
+                        + openCount.ToString()
+                        + " 笔 / "
+                        + holdingQuantity.ToString()
+                        + " 股 · 浮动盈亏 "
+                        + totalFloatingProfit.ToString("0.00")
+                        + " · 累计卖出 "
+                        + soldQuantity.ToString()
+                        + " 股 · 已实现 "
+                        + totalProfit.ToString("0.00")
+                        + " · 累计费用 "
+                        + totalFees.ToString("0.00")
+                        + " · 待回补 "
+                        + openRebuyQuantity.ToString()
+                        + " 股";
+            }
+        }
+
+        private void RefreshNotificationGrid()
+        {
+            if (_notificationGrid == null || _notificationBook == null) return;
+            _notificationBook.Normalize();
+            _notificationGrid.Rows.Clear();
+
+            string kind = SelectedNotificationType();
+            DateTime today = MarketClock.Now().Date;
+            int days = SelectedNotificationDays();
+            string search = _notificationSearch == null
+                ? string.Empty
+                : _notificationSearch.Text.Trim();
+            List<NotificationRecord> records =
+                new List<NotificationRecord>(_notificationBook.Records);
+            records.Sort(delegate(NotificationRecord a, NotificationRecord b)
+            {
+                if (a == null || b == null) return 0;
+                return b.TriggeredAt.CompareTo(a.TriggeredAt);
+            });
+
+            for (int i = 0; i < records.Count; i++)
+            {
+                NotificationRecord item = records[i];
+                if (item == null) continue;
+                if (!string.IsNullOrEmpty(kind)
+                    && !string.Equals(item.Type, kind, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (days > 0 && item.TriggeredAt.Date < today.AddDays(-(days - 1))) continue;
+                if (days > 0 && item.TriggeredAt.Date > today) continue;
+                if (search.Length > 0
+                    && (item.Code ?? string.Empty).IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0
+                    && (item.Name ?? string.Empty).IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+
+                string stock = string.IsNullOrEmpty(item.Name)
+                    ? item.Code
+                    : item.Name + Environment.NewLine + item.Code;
+                string content = item.Title;
+                if (!string.IsNullOrEmpty(item.Body))
+                {
+                    content += " · " + item.Body.Replace(Environment.NewLine, "；");
+                }
+                int rowIndex = _notificationGrid.Rows.Add(
+                    item.TriggeredAt.ToString("yyyy-MM-dd HH:mm:ss"),
+                    NotificationTypes.Display(item.Type),
+                    stock,
+                    item.Price > 0m ? AppResources.FormatPrice(item.Price) : "--",
+                    item.TargetPrice > 0m ? AppResources.FormatPrice(item.TargetPrice) : "--",
+                    item.Quantity > 0 ? item.Quantity.ToString() : "--",
+                    content);
+                _notificationGrid.Rows[rowIndex].Tag = item.Id;
+            }
+        }
+
+        private void NotificationGrid_CellMouseDown(
+            object sender,
+            DataGridViewCellMouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0) return;
+            _notificationGrid.ClearSelection();
+            _notificationGrid.Rows[e.RowIndex].Selected = true;
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Font = AppResources.Font(9F, FontStyle.Regular);
+            menu.Items.Add("删除记录", null, delegate
+            {
+                DeleteNotificationRecord(
+                    Convert.ToString(_notificationGrid.Rows[e.RowIndex].Tag));
+            });
+            menu.Show(
+                new Point(Cursor.Position.X + AppResources.S(8), Cursor.Position.Y + 4));
+        }
+
+        private void DeleteNotificationRecord(string recordId)
+        {
+            if (string.IsNullOrEmpty(recordId)
+                || _notificationBook == null
+                || _notificationStore == null)
+            {
+                return;
+            }
+
+            int removed = 0;
+            for (int i = _notificationBook.Records.Count - 1; i >= 0; i--)
+            {
+                NotificationRecord item = _notificationBook.Records[i];
+                if (item != null
+                    && string.Equals(item.Id, recordId, StringComparison.Ordinal))
+                {
+                    _notificationBook.Records.RemoveAt(i);
+                    removed++;
+                }
+            }
+            if (removed == 0) return;
+
+            try
+            {
+                _notificationStore.Save(_notificationBook);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    "通知记录删除失败：" + ex.Message,
+                    "通知记录",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            RefreshNotificationGrid();
+        }
+
+        private string SelectedNotificationType()
+        {
+            if (_notificationTypeFilter == null || _notificationTypeFilter.SelectedIndex <= 0)
+            {
+                return string.Empty;
+            }
+            if (_notificationTypeFilter.SelectedIndex == 1) return NotificationTypes.StockThreshold;
+            if (_notificationTypeFilter.SelectedIndex == 2) return NotificationTypes.SellTarget;
+            if (_notificationTypeFilter.SelectedIndex == 3) return NotificationTypes.BuyTarget;
+            if (_notificationTypeFilter.SelectedIndex == 4) return NotificationTypes.DailySummary;
+            return string.Empty;
+        }
+
+        private int SelectedNotificationDays()
+        {
+            if (_notificationDateFilter == null) return 0;
+            if (_notificationDateFilter.SelectedIndex == 1) return 1;
+            if (_notificationDateFilter.SelectedIndex == 2) return 7;
+            if (_notificationDateFilter.SelectedIndex == 3) return 30;
+            return 0;
+        }
+
+        private void NotificationFilter_Changed(object sender, EventArgs e)
+        {
+            RefreshNotificationGrid();
+        }
+
+        private void NotificationGrid_CellFormatting(
+            object sender,
+            DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            string column = _notificationGrid.Columns[e.ColumnIndex].Name;
+            if (column != "type") return;
+            string type = Convert.ToString(e.Value);
+            e.CellStyle.ForeColor = type == "卖出目标"
+                ? AppResources.Down
+                : type == "买入目标"
+                    ? AppResources.Accent
+                    : type == "股票阈值"
+                        ? AppResources.Up
+                        : AppResources.Text;
+            e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
+        }
+
+        private void RecordDeliveredNotification(NotificationRecord record)
+        {
+            if (record == null || _notificationStore == null || _notificationBook == null) return;
+            _notificationBook.Normalize();
+            _notificationBook.Records.Insert(0, record);
+            while (_notificationBook.Records.Count > 5000)
+            {
+                _notificationBook.Records.RemoveAt(_notificationBook.Records.Count - 1);
+            }
+            try
+            {
+                _notificationStore.Save(_notificationBook);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Notification history save failed: " + ex.Message);
+            }
+            RefreshNotificationGrid();
+        }
+
+        private static string BuildTradeStockText(string name, string code)
+        {
+            string display = string.IsNullOrEmpty(name) ? code : name;
+            return display + Environment.NewLine + code;
         }
 
         private void RefreshTimeline()
@@ -1439,27 +2842,6 @@ namespace StockNotice
                 (int)Math.Round(foreground.R * amount + background.R * (1f - amount)),
                 (int)Math.Round(foreground.G * amount + background.G * (1f - amount)),
                 (int)Math.Round(foreground.B * amount + background.B * (1f - amount)));
-        }
-
-        private void RefreshHistoryGrid()
-        {
-            _historyGrid.Rows.Clear();
-            for (int i = 0; i < _state.History.Count; i++)
-            {
-                TriggerRecord item = _state.History[i];
-                string level = item.LevelIndex <= 0
-                    ? "首次"
-                    : "+" + item.LevelIndex.ToString() + "%";
-                _historyGrid.Rows.Add(
-                    item.TriggeredAt.ToString("MM-dd HH:mm:ss"),
-                    item.StockName + " (" + item.StockCode + ")",
-                    AppResources.DirectionText(item.Direction),
-                    AppResources.FormatPercent(item.ChangePercent),
-                    AppResources.FormatPrice(item.Price),
-                    level,
-                    item.NotificationNumber.ToString() + " 次",
-                    ReasonText(item));
-            }
         }
 
         private void RefreshStats()
@@ -1767,17 +3149,6 @@ namespace StockNotice
             e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
         }
 
-        private void HistoryGrid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
-            string column = _historyGrid.Columns[e.ColumnIndex].Name;
-            if (column != "change" && column != "direction") return;
-
-            string direction = Convert.ToString(_historyGrid.Rows[e.RowIndex].Cells["direction"].Value);
-            e.CellStyle.ForeColor = direction == "上涨" ? AppResources.Up : AppResources.Down;
-            e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
-        }
-
         private void Monitor_TriggerRaised(object sender, TriggerEventArgs e)
         {
             if (IsDisposed) return;
@@ -1789,18 +3160,30 @@ namespace StockNotice
 
             TriggerRecord record = e.Record;
             _pendingNotificationStockId = record.StockId;
+            _pendingNotificationTradeStockId = null;
             _pendingSummaryView = false;
             string title = record.StockName + " " + AppResources.DirectionText(record.Direction)
                 + " " + record.ChangePercent.ToString("0.00") + "%";
             string body = "当前价格 " + AppResources.FormatPrice(record.Price);
 
             _tray.ShowBalloonTip(6000, title, body, ToolTipIcon.Info);
+            NotificationRecord notification = new NotificationRecord();
+            notification.Type = NotificationTypes.StockThreshold;
+            notification.Title = title;
+            notification.Body = body;
+            notification.StockId = record.StockId;
+            notification.Code = record.StockCode;
+            notification.Name = record.StockName;
+            notification.Price = record.Price;
+            notification.TriggeredAt = record.TriggeredAt;
+            RecordDeliveredNotification(notification);
             if (_state.Settings.SoundEnabled)
             {
                 SystemSounds.Exclamation.Play();
             }
 
             _tray.Text = "股票涨跌提醒 · 刚刚触发";
+            EnsureTrayIconVisible();
             ShowAlertBanner(title + " · " + body, 30);
             AppLogger.Info("Notification shown: " + title + " " + body);
             RefreshAll();
@@ -1817,15 +3200,23 @@ namespace StockNotice
 
             DailySummaryReport report = e.Report;
             _pendingNotificationStockId = null;
+            _pendingNotificationTradeStockId = null;
             _pendingSummaryView = true;
 
             _tray.ShowBalloonTip(8000, report.Title, report.Body, ToolTipIcon.Info);
+            NotificationRecord notification = new NotificationRecord();
+            notification.Type = NotificationTypes.DailySummary;
+            notification.Title = report.Title;
+            notification.Body = report.Body;
+            notification.TriggeredAt = MarketClock.Now();
+            RecordDeliveredNotification(notification);
             if (_state.Settings.SoundEnabled)
             {
                 SystemSounds.Exclamation.Play();
             }
 
             _tray.Text = "股票涨跌提醒 · 收盘汇总";
+            EnsureTrayIconVisible();
             ShowAlertBanner(report.ShortText, 60);
             RefreshAll();
         }
@@ -1861,20 +3252,154 @@ namespace StockNotice
             }
         }
 
-        private void Tray_BalloonTipClicked(object sender, EventArgs e)
+        private void Monitor_TradeReminderRaised(object sender, TradeReminderEventArgs e)
         {
-            if (!string.IsNullOrEmpty(_pendingNotificationStockId))
+            if (IsDisposed) return;
+            if (InvokeRequired)
             {
-                SelectStock(_pendingNotificationStockId);
-                _pendingNotificationStockId = null;
-            }
-            else if (_pendingSummaryView)
-            {
-                _tabs.SelectedIndex = 1;
+                BeginInvoke(new MethodInvoker(delegate { Monitor_TradeReminderRaised(sender, e); }));
+                return;
             }
 
+            TradeReminderGroup group = e.Group;
+            string title = group.Name + " 达到卖出目标";
+            string body = BuildTradeReminderBody(group);
+            _pendingNotificationStockId = null;
+            _pendingNotificationTradeStockId = group.StockId;
             _pendingSummaryView = false;
+
+            _tray.ShowBalloonTip(8000, title, body, ToolTipIcon.Info);
+            NotificationRecord notification = new NotificationRecord();
+            notification.Type = NotificationTypes.SellTarget;
+            notification.Title = title;
+            notification.Body = body;
+            notification.StockId = group.StockId;
+            notification.Code = group.Code;
+            notification.Name = group.Name;
+            notification.Price = group.Price;
+            notification.TargetPrice = group.Decisions.Count > 0
+                ? group.Decisions[0].TargetPrice
+                : 0m;
+            notification.Quantity = group.TotalQuantity;
+            notification.TriggeredAt = e.Record.TriggeredAt;
+            RecordDeliveredNotification(notification);
+            if (_state.Settings.SoundEnabled) SystemSounds.Exclamation.Play();
+            _tray.Text = "股票涨跌提醒 · 卖出目标";
+            ShowAlertBanner(title + " · " + body.Replace(Environment.NewLine, "；"), 45);
+            AppLogger.Info("Trade target notification: " + title + " " + body.Replace(Environment.NewLine, " | "));
+            RefreshAll();
+        }
+
+        private void Monitor_BuyTargetReminderRaised(
+            object sender,
+            BuyTargetReminderEventArgs e)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                BeginInvoke(new MethodInvoker(delegate
+                {
+                    Monitor_BuyTargetReminderRaised(sender, e);
+                }));
+                return;
+            }
+
+            BuyTargetReminderGroup group = e.Group;
+            string title = group.Name + " 达到买入目标";
+            string body = BuildBuyTargetReminderBody(group);
+            _pendingNotificationStockId = null;
+            _pendingNotificationTradeStockId = group.StockId;
+            _pendingSummaryView = false;
+
+            _tray.ShowBalloonTip(8000, title, body, ToolTipIcon.Info);
+            NotificationRecord notification = new NotificationRecord();
+            notification.Type = NotificationTypes.BuyTarget;
+            notification.Title = title;
+            notification.Body = body;
+            notification.StockId = group.StockId;
+            notification.Code = group.Code;
+            notification.Name = group.Name;
+            notification.Price = group.Price;
+            notification.TargetPrice = group.Decisions.Count > 0
+                ? group.Decisions[0].TargetPrice
+                : 0m;
+            notification.Quantity = group.TotalQuantity;
+            notification.TriggeredAt = e.Record.TriggeredAt;
+            RecordDeliveredNotification(notification);
+
+            if (_state.Settings.SoundEnabled) SystemSounds.Exclamation.Play();
+            _tray.Text = "股票涨跌提醒 · 买入目标";
+            ShowAlertBanner(title + " · " + body.Replace(Environment.NewLine, "；"), 45);
+            AppLogger.Info("Buy target notification: " + title + " "
+                + body.Replace(Environment.NewLine, " | "));
+            RefreshAll();
+        }
+
+        private static string BuildBuyTargetReminderBody(BuyTargetReminderGroup group)
+        {
+            string body = "现价 " + AppResources.FormatPrice(group.Price)
+                + " · 建议合计买回 " + group.TotalQuantity.ToString() + " 股";
+            int count = Math.Min(3, group.Decisions.Count);
+            for (int i = 0; i < count; i++)
+            {
+                RebuyTarget target = group.Decisions[i].Target;
+                body += Environment.NewLine
+                    + "卖出 " + AppResources.FormatPrice(target.SellPrice)
+                    + " · 回补 " + target.TargetPercent.ToString("0.##") + "%"
+                    + " · 剩余 " + target.RemainingQuantity.ToString() + " 股";
+            }
+            if (group.Decisions.Count > count)
+            {
+                body += Environment.NewLine + "另 "
+                    + (group.Decisions.Count - count).ToString() + " 个目标";
+            }
+            return body;
+        }
+
+        private static string BuildTradeReminderBody(TradeReminderGroup group)
+        {
+            string body = "现价 " + AppResources.FormatPrice(group.Price)
+                + " · 建议合计卖出 " + group.TotalQuantity.ToString() + " 股";
+            int count = Math.Min(3, group.Decisions.Count);
+            for (int i = 0; i < count; i++)
+            {
+                TradeBatch batch = group.Decisions[i].Batch;
+                body += Environment.NewLine
+                    + "买入 " + AppResources.FormatPrice(batch.BuyPrice)
+                    + " · " + batch.TargetPercent.ToString("0.##") + "%"
+                    + " · 剩余 " + batch.RemainingQuantity.ToString() + " 股";
+            }
+            if (group.Decisions.Count > count)
+            {
+                body += Environment.NewLine + "另 " + (group.Decisions.Count - count).ToString() + " 个批次";
+            }
+            return body;
+        }
+
+        private void Tray_BalloonTipClicked(object sender, EventArgs e)
+        {
+            string pendingStockId = _pendingNotificationStockId;
+            string pendingTradeStockId = _pendingNotificationTradeStockId;
+            bool pendingSummary = _pendingSummaryView;
+
+            _pendingNotificationStockId = null;
+            _pendingNotificationTradeStockId = null;
+            _pendingSummaryView = false;
+
             ShowFromTray();
+            if (!string.IsNullOrEmpty(pendingStockId))
+            {
+                SelectPage(StocksTabIndex);
+                SelectStock(pendingStockId);
+            }
+            else if (!string.IsNullOrEmpty(pendingTradeStockId))
+            {
+                SelectTradeStock(pendingTradeStockId);
+            }
+            else if (pendingSummary)
+            {
+                SelectPage(NotificationsTabIndex);
+            }
         }
 
         private void UiTimer_Tick(object sender, EventArgs e)
@@ -1917,24 +3442,96 @@ namespace StockNotice
         public void SelectStock(string stockId)
         {
             if (string.IsNullOrEmpty(stockId)) return;
-            _tabs.SelectedIndex = 0;
             for (int i = 0; i < _stockGrid.Rows.Count; i++)
             {
                 if (Convert.ToString(_stockGrid.Rows[i].Tag) != stockId) continue;
-                _stockGrid.ClearSelection();
-                _stockGrid.Rows[i].Selected = true;
-                _stockGrid.CurrentCell = _stockGrid.Rows[i].Cells["name"];
-                _stockGrid.FirstDisplayedScrollingRowIndex = i;
+                SelectGridRow(_stockGrid, i, "name");
                 break;
+            }
+        }
+
+        private void SelectTradeStock(string stockId)
+        {
+            if (string.IsNullOrEmpty(stockId) || _tradeBatchGrid == null) return;
+            SelectPage(TradeTabIndex);
+            for (int i = 0; i < _tradeBatchGrid.Rows.Count; i++)
+            {
+                string batchId = Convert.ToString(_tradeBatchGrid.Rows[i].Tag);
+                TradeBatch batch = _tradeLedger.GetBatch(batchId);
+                if (batch == null
+                    || !string.Equals(batch.StockId, stockId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                SelectGridRow(_tradeBatchGrid, i, "name");
+                break;
+            }
+        }
+
+        private static void SelectGridRow(DataGridView grid, int rowIndex, string cellName)
+        {
+            if (grid == null
+                || grid.IsDisposed
+                || rowIndex < 0
+                || rowIndex >= grid.Rows.Count)
+            {
+                return;
+            }
+
+            try
+            {
+                grid.ClearSelection();
+                grid.Rows[rowIndex].Selected = true;
+                grid.CurrentCell = grid.Rows[rowIndex].Cells[cellName];
+                if (grid.IsHandleCreated
+                    && grid.Visible
+                    && grid.Rows[rowIndex].Visible)
+                {
+                    grid.FirstDisplayedScrollingRowIndex = rowIndex;
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                // The selected row can be unavailable during tab/DPI layout transitions.
+                AppLogger.Warn("Grid row selection skipped: " + ex.Message);
             }
         }
 
         public void ShowFromTray()
         {
+            ReRegisterTrayIcon();
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             BringToFront();
+        }
+
+        private void EnsureTrayIconVisible()
+        {
+            if (_tray == null || _trayIcon == null) return;
+            _tray.Icon = _trayIcon;
+            _tray.Text = _state.Settings.MonitoringEnabled
+                ? "股票涨跌提醒 · 后台监控中"
+                : "股票涨跌提醒 · 已暂停";
+            _tray.Visible = true;
+        }
+
+        private void ReRegisterTrayIcon()
+        {
+            if (_tray == null || _trayIcon == null) return;
+            try
+            {
+                _tray.Icon = _trayIcon;
+                _tray.Text = _state.Settings.MonitoringEnabled
+                    ? "股票涨跌提醒 · 后台监控中"
+                    : "股票涨跌提醒 · 已暂停";
+                _tray.Visible = true;
+                AppLogger.Info("Tray icon registered. Visible=" + _tray.Visible);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Tray icon registration failed: " + ex.Message);
+            }
         }
 
         private void ExitApplication()
@@ -1956,12 +3553,28 @@ namespace StockNotice
                 if (_trayMenu != null) _trayMenu.Dispose();
                 if (_appIcon != null) _appIcon.Dispose();
                 if (_trayIcon != null) _trayIcon.Dispose();
-                if (_tabFont != null) _tabFont.Dispose();
-                if (_tabFontBold != null) _tabFontBold.Dispose();
                 if (_toolTip != null) _toolTip.Dispose();
                 if (_marketData != null) _marketData.Dispose();
+                if (_industryData != null) _industryData.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        private sealed class TradeStockFilterOption
+        {
+            public string StockId { get; private set; }
+            public string Display { get; private set; }
+
+            public TradeStockFilterOption(string stockId, string display)
+            {
+                StockId = stockId;
+                Display = display;
+            }
+
+            public override string ToString()
+            {
+                return Display;
+            }
         }
 
         private static StockConfig CloneStock(StockConfig source)

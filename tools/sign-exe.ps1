@@ -1,7 +1,7 @@
-# Signs the built executable with the local code-signing certificate.
-# The certificate lives in the current user's Personal store and its public
-# part is trusted in the current user's Root store, so SmartScreen treats the
-# program as a known publisher instead of an unknown app.
+# Signs the built executable with the local code-signing certificate for local
+# Authenticode testing. A self-signed certificate does not build SmartScreen
+# reputation, so this does not reliably remove "Windows protected your PC".
+# The normal build is unsigned; use a trusted CA/EV certificate for distribution.
 
 param(
     [Parameter(Mandatory = $true)]

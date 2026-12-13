@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Stock Notice 功能全景</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 1800px; height: 1500px; overflow: hidden; }
+    body {
+      color: #172033;
+      font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      background:
+        linear-gradient(180deg, #edf2f8 0%, #edf2f8 146px, #f7f9fc 146px, #f7f9fc 100%);
+    }
+    .hero {
+      height: 146px;
+      padding: 26px 42px;
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      color: white;
+      background: #111827;
+      border-bottom: 1px solid #334155;
+    }
+    .hero img { width: 82px; height: 82px; border-radius: 20px; }
+    .hero-copy { flex: 1; }
+    .hero h1 { margin: 0 0 7px; font-size: 34px; letter-spacing: 0; }
+    .hero p { margin: 0; color: #b8c3d5; font-size: 17px; }
+    .badges { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; width: 610px; }
+    .badge {
+      padding: 9px 14px;
+      border-radius: 999px;
+      background: #1f2a3d;
+      border: 1px solid #3b4a63;
+      color: #e5ecf7;
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .section-title {
+      margin: 23px 44px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 15px;
+      color: #64748b;
+      font-weight: 700;
+    }
+    .section-title strong { color: #243047; font-size: 19px; }
+    .grid {
+      margin: 0 44px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 18px;
+    }
+    .panel {
+      min-height: 724px;
+      background: white;
+      border: 1px solid #dfe6ef;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 8px 28px rgba(30, 50, 80, .06);
+    }
+    .panel-head {
+      height: 92px;
+      padding: 20px 24px;
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      border-bottom: 1px solid #e7edf4;
+    }
+    .num {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border-radius: 12px;
+      color: white;
+      font-weight: 800;
+      font-size: 17px;
+    }
+    .panel h2 { margin: 0 0 4px; font-size: 23px; }
+    .panel small { color: #718096; font-size: 13px; }
+    .blue .num { background: #2563eb; }
+    .red .num { background: #dc4c4c; }
+    .green .num { background: #078552; }
+    .amber .num { background: #c47a10; }
+    .blue { border-top: 5px solid #2563eb; }
+    .red { border-top: 5px solid #dc4c4c; }
+    .green { border-top: 5px solid #078552; }
+    .amber { border-top: 5px solid #c47a10; }
+    .list { padding: 10px 24px 22px; }
+    .item {
+      position: relative;
+      padding: 13px 0 13px 24px;
+      border-bottom: 1px solid #edf1f6;
+      font-size: 15.5px;
+      line-height: 1.55;
+      color: #344054;
+    }
+    .item:last-child { border-bottom: 0; }
+    .item::before {
+      content: "";
+      position: absolute;
+      left: 1px;
+      top: 21px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #94a3b8;
+    }
+    .blue .item::before { background: #2563eb; }
+    .red .item::before { background: #dc4c4c; }
+    .green .item::before { background: #078552; }
+    .amber .item::before { background: #c47a10; }
+    .item b { color: #111827; }
+    .muted { color: #718096; font-size: 13px; }
+    .flow-wrap {
+      margin: 22px 44px 0;
+      padding: 18px 24px 22px;
+      background: #fff;
+      border: 1px solid #dfe6ef;
+      border-radius: 10px;
+      box-shadow: 0 8px 28px rgba(30, 50, 80, .05);
+    }
+    .flow-title {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 15px;
+    }
+    .flow-title strong { font-size: 20px; }
+    .flow-title span { color: #718096; font-size: 14px; }
+    .flow {
+      display: grid;
+      grid-template-columns: 1fr 42px 1.12fr 42px 1.18fr 42px 1.08fr 42px 1fr;
+      align-items: stretch;
+    }
+    .node {
+      min-height: 122px;
+      padding: 17px 18px;
+      border-radius: 9px;
+      background: #f4f7fb;
+      border: 1px solid #dce5f0;
+    }
+    .node strong { display: block; margin-bottom: 8px; font-size: 17px; color: #18243a; }
+    .node span { color: #64748b; font-size: 13.5px; line-height: 1.55; }
+    .arrow {
+      display: grid;
+      place-items: center;
+      color: #7d8da5;
+      font-size: 26px;
+      font-weight: 700;
+    }
+    .footer {
+      position: absolute;
+      left: 44px;
+      right: 44px;
+      bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      color: #7a879a;
+      font-size: 13px;
+    }
+    .emphasis { color: #dc4c4c; font-weight: 700; }
+    .ok { color: #078552; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <img src="app-icon-current.png" alt="Stock Notice">
+    <div class="hero-copy">
+      <h1>Stock Notice 功能全景</h1>
+      <p>Windows 桌面 A 股行情监控 · 阈值提醒 · 交易批次与卖出目标管理</p>
+    </div>
+    <div class="badges">
+      <div class="badge">C# / WinForms</div>
+      <div class="badge">A 股</div>
+      <div class="badge">Windows 通知</div>
+      <div class="badge">本地数据</div>
+      <div class="badge">后台托盘</div>
+    </div>
+  </header>
+
+  <div class="section-title">
+    <strong>目前已有的功能</strong>
+    <span>按使用场景分为四个部分</span>
+  </div>
+
+  <main class="grid">
+    <section class="panel blue">
+      <div class="panel-head">
+        <div class="num">01</div>
+        <div><h2>行情监控</h2><small>看你关注的股票和指数</small></div>
+      </div>
+      <div class="list">
+        <div class="item"><b>自选股票管理</b><br>添加、编辑、删除、暂停；支持代码、名称和拼音搜索。</div>
+        <div class="item"><b>交易时段轮询</b><br>9:30–11:30、13:00–15:00，默认每 5 秒检查一次。</div>
+        <div class="item"><b>三行情源降级</b><br>AKShare → 东方财富 → 腾讯；失败保留最后一次有效价格。</div>
+        <div class="item"><b>顶部指数条</b><br>上证、深证成指、创业板指实时点位与涨跌幅。</div>
+        <div class="item"><b>监控表与详情</b><br>最新价、涨跌幅、状态、行情时间、右侧折线和数据新鲜度。</div>
+        <div class="item"><b>显示与主题</b><br>高 DPI；default / ink / graphite 三套主题。</div>
+        <div class="item"><b>今日触发时间线</b><br>最近 3 条，点击可定位股票并跳转记录。</div>
+        <div class="item"><b>交易日历</b><br>排除周末和法定休市，当前覆盖至 2027-12-31。</div>
+      </div>
+    </section>
+
+    <section class="panel red">
+      <div class="panel-head">
+        <div class="num">02</div>
+        <div><h2>提醒系统</h2><small>价格到阈值时主动通知</small></div>
+      </div>
+      <div class="list">
+        <div class="item"><b>逐股涨跌阈值</b><br>上涨阈值、下跌阈值、重置幅度均可单独设置。</div>
+        <div class="item"><b>阶梯提醒</b><br>首次越过阈值通知；之后每进入新的 1% 档位继续提醒。</div>
+        <div class="item"><b>同档位限制</b><br>同档位最多 3 次；回落到“阈值 − 重置幅度”以下重新计数。</div>
+        <div class="item"><b>提醒间隔与免打扰</b><br>支持冷却时间、免打扰时段；被抑制仍写入触发记录。</div>
+        <div class="item"><b>多通道兜底</b><br>Windows 通知、托盘状态、窗口横幅、可选提示音。</div>
+        <div class="item"><b>自定义基准</b><br>默认昨收；可临时指定当日基准价，次日恢复。</div>
+        <div class="item"><b>收盘汇总</b><br>交易日 15:05 汇总当日触发次数和收盘涨跌幅。</div>
+        <div class="item"><b>点击通知定位</b><br>恢复窗口、跳到对应股票或交易批次，不再因布局时序崩溃。</div>
+      </div>
+    </section>
+
+    <section class="panel green">
+      <div class="panel-head">
+        <div class="num">03</div>
+        <div><h2>交易记录</h2><small>买入、卖出、持仓与卖出目标</small></div>
+      </div>
+      <div class="list">
+        <div class="item"><b>三类交易录入</b><br>买入、卖出、期初持仓；记录时间、价格、数量、费用和备注。</div>
+        <div class="item"><b>买入批次</b><br>每笔买入形成独立批次；卖出必须选择一个未卖完批次。</div>
+        <div class="item"><b>数量规则</b><br>买入 100 股整数；部分卖出 100 股整数；零股可一次清仓。</div>
+        <div class="item"><b>T+1</b><br>买入当天不能卖出，也不发送卖出目标提醒。</div>
+        <div class="item"><b>成交额与费用</b><br>成交额自动按价格 × 数量计算；费用手工按实际金额录入。</div>
+        <div class="item"><b>利润与剩余</b><br>利润 =（卖出价 − 买入价）× 数量，当前不扣费用；显示剩余数量和累计费用。</div>
+        <div class="item"><b>卖出目标提醒</b><br>每批次独立目标，默认 2%；交易日首次达到即提醒，之后默认每 5 分钟。</div>
+        <div class="item"><b>同股合并</b><br>多个批次同时达到目标时合并成一条通知，并列出各批次剩余数量。</div>
+        <div class="item"><b>安全修改</b><br>卖出后自动恢复数量；已有卖出的买入批次不能直接删除。</div>
+      </div>
+    </section>
+
+    <section class="panel amber">
+      <div class="panel-head">
+        <div class="num">04</div>
+        <div><h2>后台与数据</h2><small>常驻、保存、恢复和运行保障</small></div>
+      </div>
+      <div class="list">
+        <div class="item"><b>关闭到托盘</b><br>主窗口 X 隐藏到系统托盘，不占任务栏，监控继续。</div>
+        <div class="item"><b>单实例与恢复</b><br>再次启动会唤出已有窗口；托盘双击也可恢复。</div>
+        <div class="item"><b>开机启动</b><br>设置中可开启登录 Windows 后自动运行。</div>
+        <div class="item"><b>行情状态</b><br>显示数据年龄、来源、连续失败次数；失败自动降级和重连。</div>
+        <div class="item"><b>独立数据文件</b><br><span class="muted">state.json</span> 保存监控与触发历史；<span class="muted">trades.json</span> 保存交易批次与买卖明细。</div>
+        <div class="item"><b>备份与容错</b><br>两个数据文件均保留 .bak；损坏文件会备份并回退。</div>
+        <div class="item"><b>日志与自检</b><br>启动自检、行情失败、通知投递、UI 异常均写日志。</div>
+        <div class="item"><b>签名与分发</b><br>当前 exe 未签名；直接运行可能触发 SmartScreen，分发需受信任证书。</div>
+      </div>
+    </section>
+  </main>
+
+  <section class="flow-wrap">
+    <div class="flow-title">
+      <strong>数据流与判断顺序</strong>
+      <span>行情只在交易时段参与提醒判断</span>
+    </div>
+    <div class="flow">
+      <div class="node"><strong>行情源</strong><span>AKShare / 东方财富 / 腾讯<br>个股 + 三大指数</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>MonitorService</strong><span>5 秒轮询、缓存、新鲜度检查<br>行情失败降级与恢复</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>规则判断</strong><span>RuleEngine：涨跌阈值<br>TradeReminderPolicy：卖出目标、T+1</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>通知与界面</strong><span>Windows 通知、托盘、横幅<br>定位股票 / 交易批次</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><strong>本地持久化</strong><span>state.json<br>trades.json<br>日志与备份</span></div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>当前版本：交易记录 + 卖出目标 + 后台托盘 + 数据持久化</span>
+    <span><span class="emphasis">红/绿</span> 表示涨跌与方向；<span class="ok">蓝色</span> 表示操作和普通信息</span>
+  </footer>
+</body>
+</html>

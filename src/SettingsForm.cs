@@ -14,6 +14,9 @@ namespace StockNotice
         private CheckBox _quietHoursCheckBox;
         private NumericUpDown _cooldownSeconds;
         private NumericUpDown _staleSeconds;
+        private NumericUpDown _tradeTargetPercent;
+        private NumericUpDown _tradeBuyTargetPercent;
+        private NumericUpDown _tradeReminderMinutes;
         private DateTimePicker _quietStartPicker;
         private DateTimePicker _quietEndPicker;
 
@@ -31,7 +34,7 @@ namespace StockNotice
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = AppResources.SS(620, 660);
+            ClientSize = AppResources.SS(620, 780);
             BackColor = AppResources.Surface;
             Font = AppResources.Font(9F, FontStyle.Regular);
 
@@ -59,7 +62,7 @@ namespace StockNotice
             content.ColumnCount = 1;
             content.RowCount = 4;
             content.Padding = AppResources.SPad(22, 16, 22, 6);
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(194F)));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(312F)));
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(130F)));
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, AppResources.SF(156F)));
             content.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
@@ -67,7 +70,7 @@ namespace StockNotice
 
             TableLayoutPanel body;
 
-            RoundedPanel quoteCard = DialogUi.CreateCard("行情与提醒", 194, out body);
+            RoundedPanel quoteCard = DialogUi.CreateCard("行情与提醒", 312, out body);
             Label interval = new Label();
             interval.Text = "5 秒（固定）";
             interval.ForeColor = AppResources.Muted;
@@ -88,6 +91,22 @@ namespace StockNotice
             _soundCheckBox.ForeColor = AppResources.Text;
             _soundCheckBox.BackColor = AppResources.Surface;
             DialogUi.AddSpanRow(body, _soundCheckBox, 38f);
+
+            _tradeTargetPercent = CreatePercentInput(
+                0.01m,
+                100m,
+                _state.Settings.TradeDefaultTargetPercent);
+            DialogUi.AddRow(body, "默认卖出目标", WithSuffix(_tradeTargetPercent, "%"), true);
+
+            _tradeBuyTargetPercent = CreatePercentInput(
+                0.01m,
+                99m,
+                _state.Settings.TradeDefaultBuyTargetPercent);
+            DialogUi.AddRow(body, "默认买入目标", WithSuffix(_tradeBuyTargetPercent, "%"), true);
+
+            _tradeReminderMinutes = CreateMinutesInput(
+                _state.Settings.TradeReminderIntervalMinutes);
+            DialogUi.AddRow(body, "目标重复提醒", WithSuffix(_tradeReminderMinutes, "分钟"), true);
             content.Controls.Add(quoteCard, 0, 0);
 
             RoundedPanel quietCard = DialogUi.CreateCard("免打扰", 130, out body);
@@ -151,6 +170,11 @@ namespace StockNotice
 
         private static Control WithUnit(Control input)
         {
+            return WithSuffix(input, "秒");
+        }
+
+        private static Control WithSuffix(Control input, string suffix)
+        {
             FlowLayoutPanel row = new FlowLayoutPanel();
             row.Dock = DockStyle.Fill;
             row.FlowDirection = FlowDirection.LeftToRight;
@@ -160,7 +184,7 @@ namespace StockNotice
             row.Controls.Add(input);
 
             Label unit = new Label();
-            unit.Text = "秒";
+            unit.Text = suffix;
             unit.ForeColor = AppResources.Muted;
             unit.Font = AppResources.Font(9F, FontStyle.Regular);
             unit.AutoSize = true;
@@ -188,6 +212,34 @@ namespace StockNotice
             input.Maximum = maximum;
             input.Increment = 5m;
             input.Value = Math.Min(maximum, Math.Max(minimum, value));
+            input.Dock = DockStyle.Fill;
+            input.Font = AppResources.Font(10F, FontStyle.Regular);
+            return input;
+        }
+
+        private static NumericUpDown CreatePercentInput(
+            decimal minimum,
+            decimal maximum,
+            decimal value)
+        {
+            NumericUpDown input = new NumericUpDown();
+            input.Minimum = minimum;
+            input.Maximum = maximum;
+            input.Increment = 0.1m;
+            input.DecimalPlaces = 2;
+            input.Value = Math.Min(maximum, Math.Max(minimum, value));
+            input.Dock = DockStyle.Fill;
+            input.Font = AppResources.Font(10F, FontStyle.Regular);
+            return input;
+        }
+
+        private static NumericUpDown CreateMinutesInput(int value)
+        {
+            NumericUpDown input = new NumericUpDown();
+            input.Minimum = 1;
+            input.Maximum = 60;
+            input.Increment = 1;
+            input.Value = Math.Min(60, Math.Max(1, value));
             input.Dock = DockStyle.Fill;
             input.Font = AppResources.Font(10F, FontStyle.Regular);
             return input;
@@ -225,6 +277,10 @@ namespace StockNotice
             _state.Settings.QuietHoursEnabled = _quietHoursCheckBox.Checked;
             _state.Settings.QuietHoursStart = _quietStartPicker.Value.ToString("HH:mm");
             _state.Settings.QuietHoursEnd = _quietEndPicker.Value.ToString("HH:mm");
+            _state.Settings.TradeDefaultTargetPercent = _tradeTargetPercent.Value;
+            _state.Settings.TradeDefaultBuyTargetPercent = _tradeBuyTargetPercent.Value;
+            _state.Settings.TradeReminderIntervalMinutes =
+                Decimal.ToInt32(_tradeReminderMinutes.Value);
 
             if (_state.Settings.QuietHoursEnabled
                 && _state.Settings.QuietHoursStart == _state.Settings.QuietHoursEnd)

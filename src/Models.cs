@@ -169,6 +169,9 @@ namespace StockNotice
         public string QuietHoursEnd { get; set; }
         public int StaleQuoteSeconds { get; set; }
         public string LastSummaryDate { get; set; }
+        public decimal TradeDefaultTargetPercent { get; set; }
+        public decimal TradeDefaultBuyTargetPercent { get; set; }
+        public int TradeReminderIntervalMinutes { get; set; }
 
         public AppSettings()
         {
@@ -182,6 +185,9 @@ namespace StockNotice
             QuietHoursEnd = "08:00";
             StaleQuoteSeconds = 30;
             LastSummaryDate = string.Empty;
+            TradeDefaultTargetPercent = 2.0m;
+            TradeDefaultBuyTargetPercent = 3.0m;
+            TradeReminderIntervalMinutes = 5;
         }
 
         public void Normalize()
@@ -192,6 +198,18 @@ namespace StockNotice
             if (StaleQuoteSeconds < 5) StaleQuoteSeconds = 5;
             if (StaleQuoteSeconds > 300) StaleQuoteSeconds = 300;
             if (LastSummaryDate == null) LastSummaryDate = string.Empty;
+            if (TradeDefaultTargetPercent < 0.01m || TradeDefaultTargetPercent > 100m)
+            {
+                TradeDefaultTargetPercent = 2.0m;
+            }
+            if (TradeDefaultBuyTargetPercent < 0.01m || TradeDefaultBuyTargetPercent >= 100m)
+            {
+                TradeDefaultBuyTargetPercent = 3.0m;
+            }
+            if (TradeReminderIntervalMinutes < 1 || TradeReminderIntervalMinutes > 60)
+            {
+                TradeReminderIntervalMinutes = 5;
+            }
             QuietHoursStart = NormalizeClock(QuietHoursStart, "22:00");
             QuietHoursEnd = NormalizeClock(QuietHoursEnd, "08:00");
         }

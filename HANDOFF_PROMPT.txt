@@ -1,0 +1,15 @@
+你接手 D:\codex work\stock-notice 的 Stock Notice 项目。请先读 HANDOFF.md、
+AGENTS.md、PROJECT_STATUS.md 和 README.md，再执行 git status、git log --oneline -8。
+
+当前工作区在原有 12-08 修复上叠加了交易记录功能（买入/卖出/期初持仓、买卖批次匹配、
+T+1、目标涨幅提醒、trades.json 和界面文档）以及申万一级行业板块模块
+（31 行业、breadth、行业快照和 industry-snapshots.json）。当前有 18 个已跟踪文件
+修改、38 个未跟踪文件/目录项，全部未提交。不要重置历史，不要直接改
+build\data\state.json、trades.json、notifications.json、industry-snapshots.json、
+报价历史和 build\logs。
+先跑 build.ps1 和 tools\run-tests.ps1（预期 204 项通过），再向用户确认是否提交。
+
+桌面只保留一个 `股票涨跌提醒.lnk`，直接启动 `build\StockNotice.exe`，
+与倒计时相同；`launch.cmd` 仅为手动备用。新版未签名 exe 第一次启动可能要求
+人工确认，分发版本需要受信任的 CA/OV/EV 代码签名证书。
+交易日历已覆盖到 2027-12-31；2027 年底前需依据正式通知补全下一年度。

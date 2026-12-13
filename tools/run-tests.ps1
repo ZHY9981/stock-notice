@@ -25,6 +25,14 @@ $references = @('System.dll', 'System.Core.dll', 'System.Net.Http.dll', 'System.
 $sources = @(
     (Join-Path $srcDir 'Models.cs'),
     (Join-Path $srcDir 'Models.StockCandidate.cs'),
+    (Join-Path $srcDir 'IndustryModels.cs'),
+    (Join-Path $srcDir 'TradeModels.cs'),
+    (Join-Path $srcDir 'TradeLedger.cs'),
+    (Join-Path $srcDir 'TradeStore.cs'),
+    (Join-Path $srcDir 'NotificationModels.cs'),
+    (Join-Path $srcDir 'NotificationStore.cs'),
+    (Join-Path $srcDir 'TradeReminderPolicy.cs'),
+    (Join-Path $srcDir 'BuyTargetReminderPolicy.cs'),
     (Join-Path $srcDir 'TradingCalendar.cs'),
     (Join-Path $srcDir 'MarketClock.cs'),
     (Join-Path $srcDir 'AlertPolicy.cs'),
@@ -55,5 +63,26 @@ if ($LASTEXITCODE -ne 0) {
     throw "Test compilation failed with exit code $LASTEXITCODE"
 }
 
-& $output
-exit $LASTEXITCODE
+$runOutput = Join-Path (
+    [System.IO.Path]::GetTempPath()
+) ('StockNotice-RuleEngineTests-' + [Guid]::NewGuid().ToString('N') + '.exe')
+
+$testExitCode = 1
+try {
+    Copy-Item -LiteralPath $output -Destination $runOutput -Force
+    & $runOutput
+    $testExitCode = $LASTEXITCODE
+}
+finally {
+    try {
+        if (Test-Path -LiteralPath $runOutput) {
+            Remove-Item -LiteralPath $runOutput -Force -ErrorAction Stop
+        }
+    }
+    catch {
+        # Antivirus or the CLR can briefly hold the just-exited test binary.
+        Write-Warning ('Temporary test executable could not be removed: ' + $runOutput)
+    }
+}
+
+exit $testExitCode

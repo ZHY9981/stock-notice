@@ -111,6 +111,15 @@ else {
     Write-Warning 'trading-calendar.json not found; weekday fallback will be used.'
 }
 
+$industryCatalog = Join-Path $srcDir 'sw-industry-l1.json'
+if (Test-Path -LiteralPath $industryCatalog) {
+    $arguments += ('/resource:{0},StockNotice.sw-industry-l1.json' -f $industryCatalog)
+    Write-Host 'Embedding SW industry level-1 catalog'
+}
+else {
+    Write-Warning 'sw-industry-l1.json not found; industry page will have no catalog.'
+}
+
 Write-Host 'Compiling StockNotice.exe ...'
 & $csc @arguments
 if ($LASTEXITCODE -ne 0) {
@@ -122,9 +131,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host ('Build succeeded: {0}' -f $output)
 
-# Sign the build so SmartScreen recognises the publisher instead of warning
-# about an unknown app. The certificate is created by tools\make-signing-cert.ps1.
-$signScript = Join-Path $root 'tools\sign-exe.ps1'
-if (Test-Path -LiteralPath $signScript) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $signScript -Path $output
-}
+# Deliberately do not sign with the local self-signed certificate: SmartScreen
+# has no publisher reputation for it and evaluates the signed file anyway.
+# A trusted CA/EV code-signing certificate can be applied manually with
+# tools\sign-exe.ps1 (or signtool) when distributing the app.

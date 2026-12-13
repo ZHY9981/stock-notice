@@ -159,7 +159,7 @@ namespace StockNotice
         private static Palette Default()
         {
             Palette p = new Palette();
-            p.Background = Color.FromArgb(245, 247, 250);
+            p.Background = Color.FromArgb(244, 247, 251);
             p.Surface = Color.White;
             p.Header = Color.FromArgb(17, 24, 39);
             p.HeaderMuted = Color.FromArgb(177, 186, 201);
@@ -169,11 +169,11 @@ namespace StockNotice
             p.HeaderDown = Color.FromArgb(86, 220, 158);
             p.Text = Color.FromArgb(24, 32, 44);
             p.Muted = Color.FromArgb(102, 112, 133);
-            p.Border = Color.FromArgb(227, 232, 239);
+            p.Border = Color.FromArgb(220, 227, 236);
             p.Up = Color.FromArgb(211, 58, 58);
             p.Down = Color.FromArgb(7, 133, 82);
-            p.Accent = Color.FromArgb(59, 111, 245);
-            p.AccentHover = Color.FromArgb(47, 94, 216);
+            p.Accent = Color.FromArgb(37, 99, 235);
+            p.AccentHover = Color.FromArgb(29, 78, 216);
             p.Secondary = Color.FromArgb(72, 84, 103);
             p.GridHeaderBackground = Color.FromArgb(248, 250, 252);
             p.GridRowSelection = Color.FromArgb(234, 240, 255);
@@ -190,55 +190,55 @@ namespace StockNotice
         private static Palette Ink()
         {
             Palette p = new Palette();
-            p.Background = Color.FromArgb(18, 20, 24);
-            p.Surface = Color.FromArgb(26, 29, 34);
-            p.Header = Color.FromArgb(12, 14, 17);
-            p.HeaderMuted = Color.FromArgb(140, 148, 160);
-            p.HeaderText = Color.FromArgb(236, 239, 243);
-            p.HeaderLine = Color.FromArgb(44, 49, 58);
+            p.Background = Color.FromArgb(14, 22, 36);
+            p.Surface = Color.FromArgb(21, 32, 51);
+            p.Header = Color.FromArgb(8, 17, 31);
+            p.HeaderMuted = Color.FromArgb(145, 161, 184);
+            p.HeaderText = Color.FromArgb(230, 237, 247);
+            p.HeaderLine = Color.FromArgb(39, 52, 73);
             p.HeaderUp = Color.FromArgb(255, 110, 110);
-            p.HeaderDown = Color.FromArgb(80, 225, 160);
-            p.Text = Color.FromArgb(226, 230, 236);
-            p.Muted = Color.FromArgb(148, 156, 168);
-            p.Border = Color.FromArgb(44, 49, 58);
-            p.Up = Color.FromArgb(255, 92, 92);
-            p.Down = Color.FromArgb(46, 204, 113);
-            p.Accent = Color.FromArgb(111, 143, 255);
-            p.AccentHover = Color.FromArgb(135, 160, 255);
-            p.Secondary = Color.FromArgb(150, 158, 170);
-            p.GridHeaderBackground = Color.FromArgb(32, 36, 42);
-            p.GridRowSelection = Color.FromArgb(32, 42, 69);
-            p.GridAltRow = Color.FromArgb(31, 34, 40);
-            p.ButtonBorder = Color.FromArgb(62, 68, 78);
-            p.FieldBackground = Color.FromArgb(34, 38, 44);
+            p.HeaderDown = Color.FromArgb(110, 231, 183);
+            p.Text = Color.FromArgb(230, 237, 247);
+            p.Muted = Color.FromArgb(145, 161, 184);
+            p.Border = Color.FromArgb(39, 52, 73);
+            p.Up = Color.FromArgb(255, 107, 107);
+            p.Down = Color.FromArgb(110, 231, 183);
+            p.Accent = Color.FromArgb(79, 124, 255);
+            p.AccentHover = Color.FromArgb(105, 145, 255);
+            p.Secondary = Color.FromArgb(174, 187, 204);
+            p.GridHeaderBackground = Color.FromArgb(26, 39, 58);
+            p.GridRowSelection = Color.FromArgb(31, 51, 87);
+            p.GridAltRow = Color.FromArgb(18, 29, 46);
+            p.ButtonBorder = Color.FromArgb(52, 69, 94);
+            p.FieldBackground = Color.FromArgb(26, 39, 58);
             p.OnAccent = Color.White;
-            p.SessionActive = Color.FromArgb(90, 220, 160);
-            p.IconCircle = Color.FromArgb(236, 239, 243);
-            p.IconGlyph = Color.FromArgb(18, 20, 24);
+            p.SessionActive = Color.FromArgb(110, 231, 183);
+            p.IconCircle = Color.FromArgb(21, 32, 51);
+            p.IconGlyph = Color.FromArgb(230, 237, 247);
             return p;
         }
 
         private static Palette Graphite()
         {
             Palette p = new Palette();
-            p.Background = Color.FromArgb(236, 238, 241);
+            p.Background = Color.FromArgb(238, 241, 244);
             p.Surface = Color.White;
-            p.Header = Color.FromArgb(22, 24, 28);
-            p.HeaderMuted = Color.FromArgb(160, 166, 175);
+            p.Header = Color.FromArgb(21, 24, 29);
+            p.HeaderMuted = Color.FromArgb(174, 183, 194);
             p.HeaderText = Color.White;
-            p.HeaderLine = Color.FromArgb(52, 58, 68);
+            p.HeaderLine = Color.FromArgb(48, 54, 63);
             p.HeaderUp = Color.FromArgb(255, 120, 120);
             p.HeaderDown = Color.FromArgb(76, 214, 150);
-            p.Text = Color.FromArgb(17, 19, 23);
-            p.Muted = Color.FromArgb(95, 102, 112);
-            p.Border = Color.FromArgb(202, 208, 216);
-            p.Up = Color.FromArgb(200, 32, 45);
-            p.Down = Color.FromArgb(6, 130, 74);
-            p.Accent = Color.FromArgb(37, 99, 235);
-            p.AccentHover = Color.FromArgb(29, 78, 216);
+            p.Text = Color.FromArgb(21, 24, 29);
+            p.Muted = Color.FromArgb(100, 112, 127);
+            p.Border = Color.FromArgb(213, 220, 229);
+            p.Up = Color.FromArgb(197, 58, 71);
+            p.Down = Color.FromArgb(8, 127, 91);
+            p.Accent = Color.FromArgb(15, 159, 138);
+            p.AccentHover = Color.FromArgb(11, 129, 111);
             p.Secondary = Color.FromArgb(60, 68, 80);
-            p.GridHeaderBackground = Color.FromArgb(238, 240, 243);
-            p.GridRowSelection = Color.FromArgb(235, 241, 253);
+            p.GridHeaderBackground = Color.FromArgb(241, 244, 247);
+            p.GridRowSelection = Color.FromArgb(225, 244, 240);
             p.GridAltRow = Color.FromArgb(249, 250, 252);
             p.ButtonBorder = Color.FromArgb(176, 184, 194);
             p.FieldBackground = Color.FromArgb(244, 246, 249);
@@ -251,27 +251,7 @@ namespace StockNotice
 
         private static string ResolveRequestedTheme()
         {
-            string value = null;
-
-            string[] args = Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length; i++)
-            {
-                string arg = args[i];
-                if (arg != null && arg.StartsWith("--theme=", StringComparison.OrdinalIgnoreCase))
-                {
-                    value = arg.Substring("--theme=".Length);
-                    break;
-                }
-            }
-
-            if (string.IsNullOrEmpty(value))
-            {
-                value = Environment.GetEnvironmentVariable("STOCKNOTICE_THEME");
-            }
-            if (string.IsNullOrEmpty(value)) return "default";
-
-            value = value.Trim().ToLowerInvariant();
-            if (value == "ink" || value == "graphite" || value == "default") return value;
+            // The product now intentionally uses one visual identity.
             return "default";
         }
 
@@ -326,33 +306,66 @@ namespace StockNotice
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 graphics.Clear(Color.Transparent);
 
-                using (SolidBrush background = new SolidBrush(IconCircle))
+                RectangleF bounds = new RectangleF(0.5f, 0.5f, size - 1f, size - 1f);
+                using (GraphicsPath shape = CreateRoundedRectangle(bounds, size * 0.22f))
                 {
-                    graphics.FillEllipse(background, 0, 0, size - 1, size - 1);
+                    using (LinearGradientBrush background = new LinearGradientBrush(
+                        bounds,
+                        Color.FromArgb(48, 96, 255),
+                        Color.FromArgb(11, 21, 44),
+                        45f))
+                    {
+                        graphics.FillPath(background, shape);
+                    }
+                    using (Pen outline = new Pen(Color.FromArgb(72, 255, 255, 255), Math.Max(1f, size * 0.01f)))
+                    {
+                        graphics.DrawPath(outline, shape);
+                    }
                 }
 
-                using (Pen chartPen = new Pen(IconGlyph, Math.Max(2f, size / 12f)))
+                using (Pen chartPen = new Pen(Color.White, Math.Max(2f, size * 0.085f)))
                 {
                     chartPen.StartCap = LineCap.Round;
                     chartPen.EndCap = LineCap.Round;
                     chartPen.LineJoin = LineJoin.Round;
                     PointF[] points = new PointF[]
                     {
-                        new PointF(size * 0.20f, size * 0.62f),
-                        new PointF(size * 0.38f, size * 0.46f),
-                        new PointF(size * 0.55f, size * 0.56f),
-                        new PointF(size * 0.78f, size * 0.28f)
+                        new PointF(size * 0.20f, size * 0.69f),
+                        new PointF(size * 0.38f, size * 0.53f),
+                        new PointF(size * 0.53f, size * 0.58f),
+                        new PointF(size * 0.78f, size * 0.31f)
                     };
                     graphics.DrawLines(chartPen, points);
                 }
 
-                using (SolidBrush accent = new SolidBrush(Accent))
+                float badge = size * 0.22f;
+                RectangleF badgeBounds = new RectangleF(
+                    size * 0.67f,
+                    size * 0.13f,
+                    badge,
+                    badge);
+                using (SolidBrush accent = new SolidBrush(Color.FromArgb(255, 99, 92)))
                 {
-                    float dot = Math.Max(4f, size * 0.16f);
-                    graphics.FillEllipse(accent, size * 0.70f, size * 0.20f, dot, dot);
+                    graphics.FillEllipse(accent, badgeBounds);
+                }
+                using (Pen ring = new Pen(Color.White, Math.Max(1f, size * 0.025f)))
+                {
+                    graphics.DrawEllipse(ring, badgeBounds);
                 }
             }
             return bitmap;
+        }
+
+        private static GraphicsPath CreateRoundedRectangle(RectangleF bounds, float radius)
+        {
+            float diameter = radius * 2f;
+            GraphicsPath path = new GraphicsPath();
+            path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180f, 90f);
+            path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270f, 90f);
+            path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0f, 90f);
+            path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90f, 90f);
+            path.CloseFigure();
+            return path;
         }
 
         public static string FormatPrice(decimal value)
